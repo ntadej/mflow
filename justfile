@@ -69,6 +69,7 @@ install-cli:
 test: generate test-release
     swift test
     xcodebuild -project MFlow.xcodeproj -scheme MFlow -configuration Debug -destination 'platform=macOS' test | xcbeautify
+    xcodebuild -project MFlow.xcodeproj -scheme MFlowiOS -configuration Debug -destination 'generic/platform=iOS Simulator' build | xcbeautify
 
 # Measure first displayed frames for synthetic switches on an unlocked Mac.
 benchmark-transcript: (_benchmark "TranscriptBenchmarkTests")
