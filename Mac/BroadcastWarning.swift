@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import MFlowCore
 
 struct BroadcastCancelled: LocalizedError {
@@ -53,12 +57,17 @@ struct BroadcastWarning {
     }
 
     @MainActor static func present(_ warning: BroadcastWarning, in channel: MMChannel) -> Bool {
+        #if os(iOS)
+        // shortcut: iOS cancels broadcast mentions until it has a confirmation prompt; add one with the composer.
+        return false
+        #else
         let alert = NSAlert()
         alert.messageText = "Send \(warning.mention) to \(channel.workspaceTitle)?"
         alert.informativeText = warning.message
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
         alert.addButton(withTitle: "Send").keyEquivalent = ""
         return alert.runModal() == .alertSecondButtonReturn
+        #endif
     }
 }
 

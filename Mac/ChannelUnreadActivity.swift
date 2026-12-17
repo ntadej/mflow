@@ -108,6 +108,7 @@ struct ChannelUnreadRequest: Identifiable {
     }
 }
 
+#if os(macOS)
 struct ChannelUnreadButton<Label: View>: View {
     let store: ChatStore
     let channel: MMChannel
@@ -130,6 +131,7 @@ struct ChannelUnreadButton<Label: View>: View {
             }
     }
 }
+#endif
 
 struct UnreadActivityRows {
     let threads: [ChannelThreadActivity]
@@ -181,6 +183,7 @@ struct UnreadActivityRows {
     }
 }
 
+#if os(macOS)
 struct ChannelUnreadActivity: View {
     let store: ChatStore
     let request: ChannelUnreadRequest
@@ -322,3 +325,4 @@ struct ChannelUnreadActivity: View {
         }
     }
 }
+#endif

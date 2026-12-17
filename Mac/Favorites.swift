@@ -93,6 +93,10 @@ extension ChatStore {
     }
 
     private func confirmMove(_ move: MMFavoriteMove, channel: MMChannel, team: String) -> Bool {
+        #if os(iOS)
+        // shortcut: iOS declines category moves until it has a confirmation prompt; add one with favorites UI.
+        return false
+        #else
         var details = [String]()
         if let name = move.previousCustomCategory {
             details.append("Mattermost will remove this conversation from “\(name)”. Removing the favorite later won’t restore that placement.")
@@ -106,9 +110,12 @@ extension ChatStore {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Move")
         return alert.runModal() == .alertSecondButtonReturn
+        #endif
     }
 }
 
+// The team chooser uses the AppKit search field in SearchPicker.
+#if os(macOS)
 struct FavoriteControl: View {
     let store: ChatStore
     let channel: MMChannel
@@ -189,3 +196,4 @@ private struct FavoriteLabelStyle: LabelStyle {
         } else { Label(configuration).labelStyle(.titleAndIcon) }
     }
 }
+#endif

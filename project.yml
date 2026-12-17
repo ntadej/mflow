@@ -115,6 +115,28 @@ targets:
     platform: iOS
     sources:
       - iOS
+      # Stores and sign-in shared with the Mac app. Keep AppKit-only code in them behind #if os(macOS).
+      - Mac/ChatStore.swift
+      - Mac/InboxStore.swift
+      - Mac/InboxPolicy.swift
+      - Mac/WorkspaceDisk.swift
+      - Mac/WorkspaceDatabase.swift
+      - Mac/WorkspaceTables.swift
+      - Mac/AttachmentDisk.swift
+      - Mac/AttachmentCache.swift
+      - Mac/AttachmentStore.swift
+      - Mac/AttachmentTransfers.swift
+      - Mac/AttachmentRendering.swift
+      - Mac/AvatarStore.swift
+      - Mac/EmojiStore.swift
+      - Mac/DraftSync.swift
+      - Mac/ChannelTimeline.swift
+      - Mac/ChannelUnreadActivity.swift
+      - Mac/SidebarPreferences.swift
+      - Mac/BroadcastWarning.swift
+      - Mac/BrowserSignIn.swift
+      - Mac/Favorites.swift
+      - Shared/TransferMailbox.swift
       - Mac/Assets.xcassets
       - path: Packaging/AppIcon/MFlow.icon
         type: file

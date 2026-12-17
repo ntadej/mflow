@@ -523,34 +523,6 @@ private struct ReactionPillAppearance: ViewModifier {
     }
 }
 
-/// What the channel timeline shows of a thread: who replied, how much, and the latest line.
-struct ThreadSummary: Equatable {
-    let root: MMPost
-    let count: Int
-    let unread: Int
-    let participants: [String]
-    let latest: MMPost?
-
-    /// The collapsed timeline and channel read markers use only top-level posts.
-    static func roots(in posts: [MMPost]) -> [MMPost] { posts.filter { $0.rootID.isEmpty } }
-
-    static func summaries(in posts: [MMPost], unread: (String) -> Int) -> [String: ThreadSummary] {
-        let replies = Dictionary(grouping: posts.filter { !$0.rootID.isEmpty }, by: \.rootID)
-        var result: [String: ThreadSummary] = [:]
-        for root in posts where root.rootID.isEmpty {
-            let loaded = replies[root.id] ?? []
-            let unreadCount = unread(root.id)
-            let count = max(root.replyCount, loaded.count, unreadCount)
-            guard count > 0 else { continue }
-            var people: [String] = []
-            for reply in loaded.reversed() where !people.contains(reply.userID) { people.append(reply.userID) }
-            result[root.id] = ThreadSummary(root: root, count: count, unread: unreadCount, participants: Array(people.prefix(3).reversed()),
-                                            latest: loaded.last)
-        }
-        return result
-    }
-}
-
 struct ThreadChip: View {
     let summary: ThreadSummary
     let store: ChatStore
@@ -724,5 +696,31 @@ struct ChannelMarkdown: View {
         }
         flush()
         return result
+    }
+}
+
+struct InlineGIF: View {
+    let url: URL
+    let client: MattermostClient?
+    @Environment(\.postActions) private var actions
+    @State private var artwork: EmojiArtwork?
+
+    var body: some View {
+        let active = actions?.active != false
+        Group {
+            if let artwork, active {
+                Link(destination: url) {
+                    EmojiImage(artwork: artwork)
+                        .frame(maxWidth: 320, maxHeight: 220)
+                        .clipShape(.rect(cornerRadius: 8))
+                }.buttonStyle(.plain).accessibilityLabel("Open GIF")
+                    .contextMenu { CopyLinkButton(url: url) }
+            } else { Color.clear.frame(height: 0) }
+        }
+        .task(id: active) {
+            guard active, artwork == nil else { return }
+            let image = try? await InlineGIFLoader.shared.load(url, client: client)
+            if !Task.isCancelled { artwork = image }
+        }
     }
 }

@@ -2,18 +2,6 @@ import Accessibility
 import MFlowCore
 import SwiftUI
 
-enum JumpRoute: Codable, Hashable {
-    case inbox, threads, files, drafts, saved
-    case channel(String)
-    case message(channelID: String, postID: String)
-    case thread(channelID: String, rootID: String, replyID: String? = nil)
-    case file(channelID: String, postID: String, fileID: String)
-
-    static func thread(containing post: MMPost) -> Self {
-        .thread(channelID: post.channelID, rootID: post.rootID.isEmpty ? post.id : post.rootID)
-    }
-}
-
 enum OpenLocation { case current, window, beside }
 
 struct WorkspacePlace: Equatable {
@@ -875,12 +863,6 @@ private struct ReadConfirmation: View {
             } catch { if self.client === client { showError(error) } }
         }
     }
-}
-
-extension MMChannel {
-    var isDM: Bool { type == "D" || type == "G" }
-    var workspaceTitle: String { displayName.isEmpty ? name : displayName }
-    var channelSymbol: String { isDM ? "person.2" : (type == "P" ? "lock" : "number") }
 }
 
 extension MMPresence {

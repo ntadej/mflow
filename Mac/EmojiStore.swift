@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import ImageIO
 import MFlowCore
 import SwiftUI
@@ -206,15 +210,21 @@ struct EmojiImage: View {
     private var poster: some View { Image(decorative: artwork.poster, scale: 1).resizable().scaledToFit() }
 
     var body: some View {
+        #if os(macOS)
         if artwork.isAnimated && !reduceMotion {
             poster.opacity(visible ? 0 : 1).overlay {
                 if visible { EmojiPlayback(artwork: artwork) }
             }
             .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
         } else { poster }
+        #else
+        // shortcut: iOS shows the first frame of animated emoji; port EmojiPlayback with the transcript.
+        poster
+        #endif
     }
 }
 
+#if os(macOS)
 private struct EmojiPlayback: NSViewRepresentable {
     let artwork: EmojiArtwork
 
@@ -252,6 +262,7 @@ private struct EmojiPlayback: NSViewRepresentable {
 
     func updateNSView(_ player: Player, context: Context) { player.artwork = artwork }
 }
+#endif
 
 /// The picker and the composer use the same canonical Mattermost names and search order.
 struct EmojiSearch {
@@ -493,31 +504,5 @@ actor InlineGIFLoader {
               let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= Self.limit
         else { throw URLError(.badServerResponse) }
         return try Data(contentsOf: file)
-    }
-}
-
-struct InlineGIF: View {
-    let url: URL
-    let client: MattermostClient?
-    @Environment(\.postActions) private var actions
-    @State private var artwork: EmojiArtwork?
-
-    var body: some View {
-        let active = actions?.active != false
-        Group {
-            if let artwork, active {
-                Link(destination: url) {
-                    EmojiImage(artwork: artwork)
-                        .frame(maxWidth: 320, maxHeight: 220)
-                        .clipShape(.rect(cornerRadius: 8))
-                }.buttonStyle(.plain).accessibilityLabel("Open GIF")
-                    .contextMenu { CopyLinkButton(url: url) }
-            } else { Color.clear.frame(height: 0) }
-        }
-        .task(id: active) {
-            guard active, artwork == nil else { return }
-            let image = try? await InlineGIFLoader.shared.load(url, client: client)
-            if !Task.isCancelled { artwork = image }
-        }
     }
 }
