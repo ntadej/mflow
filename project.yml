@@ -136,6 +136,7 @@ targets:
       - Mac/BroadcastWarning.swift
       - Mac/BrowserSignIn.swift
       - Mac/Favorites.swift
+      - Mac/SignInView.swift
       - Shared/TransferMailbox.swift
       - Mac/Assets.xcassets
       - path: Packaging/AppIcon/MFlow.icon
