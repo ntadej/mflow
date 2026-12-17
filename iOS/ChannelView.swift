@@ -7,6 +7,7 @@ struct ChannelView: View {
     let channel: MMChannel
     @State private var timeline = ChannelTimelineCache()
     @State private var expandedIDs: Set<String> = []
+    @State private var position: String?
 
     var body: some View {
         // Selection follows the navigation path, so the first frame can still show another channel's posts.
@@ -15,24 +16,36 @@ struct ChannelView: View {
         let roots = timeline.roots(in: posts)
         let threads = timeline.threads(in: posts, unread: [:])
         let rows = timeline.rows(in: posts, firstUnreadID: nil, expandedIDs: expandedIDs, revealing: nil)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if selected && store.canLoadOlder {
-                    ProgressView().frame(maxWidth: .infinity).padding()
-                        .task(id: roots.first?.id) { await store.loadOlder() }
-                }
-                ForEach(rows) { row in
-                    TimelinePostContent(row: row, expandedIDs: $expandedIDs) {
-                        let post = roots[row.index]
-                        MessageRow(store: store, post: post,
-                                   grouped: row.index > 0 && post.groups(with: roots[row.index - 1]),
-                                   replies: threads[post.id]?.count ?? 0)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if selected && store.canLoadOlder {
+                        ProgressView().frame(maxWidth: .infinity).padding()
+                            .task(id: roots.first?.id) { await store.loadOlder() }
+                    }
+                    ForEach(rows) { row in
+                        TimelinePostContent(row: row, expandedIDs: $expandedIDs) {
+                            let post = roots[row.index]
+                            MessageRow(store: store, post: post,
+                                       grouped: row.index > 0 && post.groups(with: roots[row.index - 1]),
+                                       replies: threads[post.id]?.count ?? 0)
+                        }
                     }
                 }
+                .scrollTargetLayout()
+                .padding(.vertical, 8)
             }
-            .padding(.vertical, 8)
+            // Track the lowest visible row: older pages then load above it without moving it,
+            // and new messages scroll into view only while it is the last row.
+            .scrollPosition(id: $position, anchor: .bottom)
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: rows.last?.id) { old, new in if position == nil || position == old { position = new } }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
+                // A growing last row keeps its top, e.g. when an image loads, so pin its bottom again.
+                // The scroll view ignores a scroll issued during its geometry update, hence the Task.
+                if let last = rows.last?.id, position == last { Task { proxy.scrollTo(last, anchor: .bottom) } }
+            }
         }
-        .defaultScrollAnchor(.bottom)
         .overlay {
             if posts.isEmpty {
                 if store.isLoadingPosts || !selected { ProgressView() }
