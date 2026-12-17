@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import MFlowCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -70,9 +72,11 @@ struct AttachmentThumbnail: View {
                 AttachmentPreviewProgress()
             }
         }
+        #if os(macOS)
         .background {
             if inTable { ThumbnailVisibility(changed: setVisible) }
         }
+        #endif
         .onScrollVisibilityChange(threshold: 0.01) { visible in
             if !inTable, visible != (loading != nil) { setVisible(visible) }
         }
@@ -197,14 +201,20 @@ struct AttachmentCard: View {
                     if state?.pendingPreviewID == file.id && !file.isPDF {
                         AttachmentPreviewProgress()
                     } else if store.downloading.contains(file.id) {
-                        Button("Cancel") { store.cancelDownload(file) }.buttonStyle(.link)
+                        Button("Cancel") { store.cancelDownload(file) }
+                            #if os(macOS)
+                            .buttonStyle(.link)
+                            #endif
                     } else if local == nil {
                         Button(store.failures[file.id] == nil ? "Download" : "Retry") {
                             Task {
                                 do { _ = try await store.acquireOriginal(file) }
                                 catch { store.message = error.localizedDescription }
                             }
-                        }.buttonStyle(.link)
+                        }
+                        #if os(macOS)
+                        .buttonStyle(.link)
+                        #endif
                     }
                 }
                 .font(.callout).padding(10)
@@ -217,6 +227,7 @@ struct AttachmentCard: View {
                 emphasizeSelection && state?.selectedID == file.id ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.separator),
                 lineWidth: emphasizeSelection && state?.selectedID == file.id ? 1.6 : 0.7)
         }
+        #if os(macOS)
         .attachmentPreviewSource(file)
         .contentShape(.rect(cornerRadius: 11))
         .focusable().focusEffectDisabled().focused($keyboardFocus)
@@ -258,10 +269,13 @@ struct AttachmentCard: View {
             if let local { Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([local]) } }
         }
         .onDrag { store.dragProvider(for: file) }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel(file.name)
+        #if os(macOS)
         .accessibilityAction(named: "Quick Look") { store.quickLook(file, among: context(), in: state) }
         .help("Space to Quick Look · Double-click to open")
+        #endif
         .frame(maxWidth: compact ? .infinity : 500, alignment: .leading)
     }
 }
@@ -356,6 +370,7 @@ extension EnvironmentValues {
     @Entry var inTranscriptTable = false
 }
 
+#if os(macOS)
 /// A hosting view inside an NSTableView has no enclosing SwiftUI scroll view.
 /// Check each thumbnail separately, including in galleries taller than the clip.
 private struct ThumbnailVisibility: NSViewRepresentable {
@@ -407,3 +422,4 @@ private struct ThumbnailVisibility: NSViewRepresentable {
     func makeNSView(context: Context) -> Probe { Probe() }
     func updateNSView(_ view: Probe, context: Context) { view.changed = changed; view.check() }
 }
+#endif

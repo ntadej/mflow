@@ -76,8 +76,8 @@ private struct MessageRow: View {
                      ?? AttributedString(post.message))
                     .foregroundStyle(post.type.isEmpty ? .primary : .secondary)
                     .textSelection(.enabled)
-                ForEach(post.files, id: \.id) { file in
-                    Label(file.name, systemImage: "paperclip").font(.callout).foregroundStyle(.secondary)
+                if !post.fileIDs.isEmpty {
+                    PostAttachments(post: post, context: [post], store: store.attachments).padding(.top, 4)
                 }
                 if replies > 0 {
                     Text("^[\(replies) reply](inflect: true)").font(.caption.weight(.semibold)).foregroundStyle(.tint)

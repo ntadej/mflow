@@ -74,6 +74,11 @@ final class AttachmentWindowState {
 
 }
 
+extension EnvironmentValues {
+    @Entry var attachmentWindow: AttachmentWindowState? = nil
+    @Entry var attachmentSpaceOwner: UUID? = nil
+}
+
 #if os(macOS)
 /// Keep one lease per application and URL without observing individual apps via KVO.
 @MainActor

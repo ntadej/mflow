@@ -127,6 +127,7 @@ targets:
       - Mac/AttachmentStore.swift
       - Mac/AttachmentTransfers.swift
       - Mac/AttachmentRendering.swift
+      - Mac/AttachmentCards.swift
       - Mac/AvatarStore.swift
       - Mac/EmojiStore.swift
       - Mac/DraftSync.swift
