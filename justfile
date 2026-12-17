@@ -31,7 +31,8 @@ ios device="iPhone 18 Pro": generate
     open -b com.apple.iphonesimulator --args -CurrentDeviceUDID "$udid" 2> /dev/null || open -b com.apple.dt.Devices
     xcrun simctl bootstatus "$udid" -b > /dev/null
     xcrun simctl install "$udid" DerivedData/Build/Products/Debug-iphonesimulator/MFlow.app
-    xcrun simctl launch --terminate-running-process "$udid" "$(sed -n 's/^APP_BUNDLE_IDENTIFIER = //p' Config/Version.xcconfig)"
+    xcrun simctl launch --terminate-running-process "$udid" \
+        "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' DerivedData/Build/Products/Debug-iphonesimulator/MFlow.app/Info.plist)"
 
 release products_dir="DerivedData/Build/Products/Release": generate
     xcodebuild -project MFlow.xcodeproj -scheme MFlow -configuration Release -destination 'generic/platform=macOS' -derivedDataPath DerivedData CONFIGURATION_BUILD_DIR={{quote(absolute_path(products_dir))}} build | xcbeautify
