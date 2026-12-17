@@ -109,7 +109,13 @@ final class BrowserSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        #if os(macOS)
         window ?? ASPresentationAnchor()
+        #else
+        // A UIWindow needs a scene, so iOS has no empty fallback window.
+        guard let window else { preconditionFailure("signIn stores the key window before it starts the session") }
+        return window
+        #endif
     }
 
     private enum BrowserError: LocalizedError {
