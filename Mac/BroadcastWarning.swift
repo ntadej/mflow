@@ -56,13 +56,21 @@ struct BroadcastWarning {
         return "\(mention) may notify \(audience) in this channel. The channel has \(size)\(spread)."
     }
 
-    @MainActor static func present(_ warning: BroadcastWarning, in channel: MMChannel) -> Bool {
+    @MainActor static func present(_ warning: BroadcastWarning, in channel: MMChannel) async -> Bool {
+        let title = "Send \(warning.mention) to \(channel.workspaceTitle)?"
         #if os(iOS)
-        // shortcut: iOS cancels broadcast mentions until it has a confirmation prompt; add one with the composer.
-        return false
+        let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard var top = window?.rootViewController else { return false }
+        while let presented = top.presentedViewController { top = presented }
+        return await withCheckedContinuation { done in
+            let alert = UIAlertController(title: title, message: warning.message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: false) })
+            alert.addAction(UIAlertAction(title: "Send", style: .default) { _ in done.resume(returning: true) })
+            top.present(alert, animated: true)
+        }
         #else
         let alert = NSAlert()
-        alert.messageText = "Send \(warning.mention) to \(channel.workspaceTitle)?"
+        alert.messageText = title
         alert.informativeText = warning.message
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
         alert.addButton(withTitle: "Send").keyEquivalent = ""
@@ -80,6 +88,6 @@ extension ChatStore {
         try Task.checkCancellation()
         guard self.client === client else { throw CancellationError() }
         guard let warning else { return }
-        guard presentBroadcastWarning(warning, channel) else { throw BroadcastCancelled() }
+        guard await presentBroadcastWarning(warning, channel) else { throw BroadcastCancelled() }
     }
 }
