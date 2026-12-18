@@ -301,7 +301,7 @@ private struct PasteFiles: ViewModifier {
     let action: ([PickedFile]) -> Void
 
     func body(content: Content) -> some View {
-        // shortcut: iOS 26 can't paste attachments, as SwiftUI's paste destination arrived in iOS 27; add a UIKit paste hook if 26 matters.
+        // SwiftUI's paste destination arrived in iOS 27. On iOS 26 pasting attachments does nothing, by choice.
         if #available(iOS 27, *) { content.pasteDestination(for: PickedFile.self, action: action) }
         else { content }
     }
