@@ -217,20 +217,20 @@ struct MessageRow: View {
                         ForEach(store.reactions.quick(in: post.channelID), id: \.self) { name in
                             let quick = post.quickReaction(name, userID: store.user?.id)
                             Button { react(quick.name, add: !quick.mine) } label: {
-                                // A menu can't draw views, so a custom emoji goes in as a still of its first frame.
-                                // The menu shows its name too, which VoiceOver needs; icon-only labels lose it.
-                                if EmojiSearch.unicode(for: name) == nil, let artwork = store.emoji.artwork(named: name) {
-                                    let poster = artwork.poster
-                                    Label {
-                                        Text(verbatim: ":\(name):")
-                                    } icon: {
-                                        Image(decorative: poster, scale: CGFloat(max(poster.width, poster.height)) / 22).renderingMode(.original)
+                                // A menu draws only text and still images, at its own icon size. The compact row
+                                // shows each emoji as an image and keeps its name for VoiceOver without showing it.
+                                Label {
+                                    Text(verbatim: ":\(name):")
+                                } icon: {
+                                    if let image = menuEmoji(name) {
+                                        Image(decorative: image, scale: CGFloat(max(image.width, image.height)) / 22).renderingMode(.original)
                                     }
-                                } else { Text(verbatim: EmojiSearch.unicode(for: name) ?? ":\(name):") }
+                                }
                             }
                         }
                         Button("Add Reaction", systemImage: "face.smiling") { choosingEmoji = true }
                     }
+                    .controlGroupStyle(.compactMenu)
                     if let reply { Button("Reply in Thread", systemImage: "arrowshape.turn.up.left", action: reply) }
                     if post.userID == store.user?.id, let edit {
                         Divider()
@@ -255,6 +255,15 @@ struct MessageRow: View {
                     .presentationCompactAdaptation(.popover)
                 }
         }
+    }
+
+    /// The emoji as an image for the long-press menu: a custom emoji is the first frame of its artwork.
+    private func menuEmoji(_ name: String) -> CGImage? {
+        if let glyph = EmojiSearch.unicode(for: name) {
+            let renderer = ImageRenderer(content: Text(verbatim: glyph).font(.system(size: 66)))
+            return renderer.cgImage
+        }
+        return store.emoji.artwork(named: name)?.poster
     }
 
     private func react(_ name: String, add: Bool) {
