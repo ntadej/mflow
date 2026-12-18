@@ -20,6 +20,7 @@ struct ThreadView: View {
     @State private var openingID: String?
 
     var body: some View {
+        let reactions = store.reactions.overlay
         let firstUnreadID = posts.first { unreadIDs.contains($0.id) && $0.rootID == rootID && $0.userID != store.user?.id }?.id
         Transcript(store: store, channel: channel, rootID: rootID, enabled: true, posts: posts, lastRowID: posts.last?.id,
                    openingID: openingID, bottomVisible: $bottomVisible) {
@@ -27,7 +28,7 @@ struct ThreadView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if post.id == firstUnreadID { UnreadMessagesDivider() }
                     // The first reply sits below the divider, so it always shows its author.
-                    MessageRow(store: store, post: post,
+                    MessageRow(store: store, post: reactions.displaying(post),
                                grouped: index > 1 && post.id != firstUnreadID && post.groups(with: posts[index - 1]), replies: 0)
                     if post.id == rootID {
                         HStack(spacing: 8) {
@@ -62,6 +63,7 @@ struct ThreadView: View {
             store.openedThread(rootID, in: channel.id)
         }
         .onChange(of: loading) { _, loading in if !loading { openingID = firstUnreadID } }
+        .onReceive(store.reactions.confirmed) { $0.apply(to: &posts) }
         .onReceive(store.sentPosts) { post in
             if post.channelID == channel.id, post.rootID == rootID { posts = store.merged(posts, [post]) }
         }

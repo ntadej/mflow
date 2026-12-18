@@ -186,7 +186,6 @@ struct ChannelMessageRow: View {
     @Environment(\.postActions) private var actions
     private var saved: Bool { actions?.savedIDs.contains(post.id) == true }
     private func perform(_ action: PostAction) { actions?.perform(action, post) }
-    @Environment(EmojiStore.self) private var emoji: EmojiStore?
     @State private var hovered = false
     @State private var hasHovered = false
     @State private var emojiPicker = false
@@ -255,31 +254,7 @@ struct ChannelMessageRow: View {
     }
     private var author: String { store.users[post.userID]?.displayName ?? (post.userID.isEmpty ? "System" : "Member " + String(post.userID.prefix(6))) }
     @ViewBuilder private var reactionButtons: some View {
-        let groups = Dictionary(grouping: post.reactions, by: \.emojiName)
-        ForEach(groups.keys.sorted(), id: \.self) { name in
-            let reactions = groups[name] ?? []
-            let selected = reactions.contains { $0.userID == store.user?.id }
-            let names = reactions.map { reaction in
-                (store.users[reaction.userID] ?? store.inbox.authors[reaction.userID])?.displayName
-                    ?? "Member " + String(reaction.userID.prefix(6))
-            }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            Button { perform(.react(name, add: !selected)) } label: {
-                HStack(spacing: 3) {
-                    if let symbol = EmojiSearch.unicode(for: name) { Text(verbatim: symbol) }
-                    else if let artwork = emoji?.artwork(named: name) {
-                        EmojiImage(artwork: artwork).frame(width: 14, height: 14)
-                    }
-                    else { Text(verbatim: ":\(name):") }
-                    Text(reactions.count, format: .number)
-                }.font(.caption.weight(.medium)).padding(.horizontal, 7)
-                    .modifier(ReactionPillSize())
-                    .accessibilityLabel(":\(name):, \(reactions.count) reactions")
-            }.buttonStyle(.plain)
-                .modifier(ReactionPillAppearance(selected: selected))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityHint(selected ? "Remove your reaction" : "Add your reaction")
-                .help(([":\(name):"] + names).joined(separator: "\n"))
-        }
+        ReactionPills(post: post, store: store) { perform(.react($0, add: $1)) }
         AddReactionPill(post: post, userID: store.user?.id, messageHovered: hovered)
     }
 }
@@ -367,11 +342,8 @@ private struct MessageActionBar: View {
         let post = controls.post
         let userID = controls.store.user?.id
         let glyph = EmojiSearch.unicode(for: name)
-        // Mattermost accepts aliases such as +1 and thumbsup. Toggle the existing spelling.
-        let existing = post.reactions.filter { $0.emojiName == name || (glyph != nil && EmojiSearch.unicode(for: $0.emojiName) == glyph) }
-        let mine = existing.first { $0.userID == userID }
-        let choice = mine?.emojiName ?? existing.first?.emojiName ?? name
-        let label = mine == nil ? "React with :\(choice):" : "Remove :\(choice):"
+        let (choice, mine) = post.quickReaction(name, userID: userID)
+        let label = mine ? "Remove :\(choice):" : "React with :\(choice):"
         return Button {
             actions?.toggleReaction(choice, post: post, userID: userID)
         } label: {
@@ -383,7 +355,7 @@ private struct MessageActionBar: View {
             }.frame(width: 16, height: 16)
         }
         .accessibilityLabel(label).help(label)
-        .accessibilityAddTraits(mine == nil ? [] : .isSelected)
+        .accessibilityAddTraits(mine ? .isSelected : [])
     }
 
     var body: some View {
@@ -449,35 +421,6 @@ private struct MessageActionMenu: View {
             Button("Edit Message", systemImage: "pencil") { perform(.edit) }.disabled(edit?.post != nil)
             Button("Delete Message…", systemImage: "trash", role: .destructive) { perform(.delete) }
         }
-    }
-}
-
-private struct ReactionPillSize: ViewModifier {
-    @ScaledMetric(relativeTo: .caption) private var height: CGFloat = 20
-
-    func body(content: Content) -> some View {
-        content.frame(height: height).contentShape(Capsule())
-    }
-}
-
-private struct ReactionPillAppearance: ViewModifier {
-    let selected: Bool
-    @State private var hovered = false
-
-    func body(content: Content) -> some View {
-        let tint: Color = selected ? .accentColor : .secondary
-        let opacity = selected ? 0.18 : 0.12
-        content
-            .background(tint.opacity(hovered ? opacity * 2 : opacity), in: Capsule())
-            .overlay {
-                if selected {
-                    Capsule().strokeBorder(Color.accentColor, lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Capsule())
-            .onTranscriptHover(duringScroll: false) { hovered = $0 }
-            .pointerStyle(hovered ? .link : .default)
     }
 }
 

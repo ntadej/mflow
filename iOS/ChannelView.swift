@@ -26,6 +26,7 @@ struct ChannelView: View {
         let threads = timeline.threads(in: posts, unread: [:])
         let firstUnreadID = firstUnread(in: roots)?.id
         let rows = timeline.rows(in: posts, firstUnreadID: firstUnreadID, expandedIDs: expandedIDs, revealing: nil)
+        let reactions = store.reactions.overlay
         Transcript(store: store, channel: channel, enabled: selected, posts: posts, lastRowID: rows.last?.id,
                    openingID: openingID, bottomVisible: $bottomVisible) {
             if selected && store.canLoadOlder {
@@ -37,15 +38,10 @@ struct ChannelView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if unread { UnreadMessagesDivider() }
                     TimelinePostContent(row: row, expandedIDs: $expandedIDs) {
-                        let post = roots[row.index]
+                        let post = reactions.displaying(roots[row.index])
                         MessageRow(store: store, post: post,
                                    grouped: !unread && row.index > 0 && post.groups(with: roots[row.index - 1]),
-                                   replies: threads[post.id]?.count ?? 0)
-                            .contextMenu {
-                                if post.type.isEmpty {
-                                    Button("Reply in Thread", systemImage: "arrowshape.turn.up.left") { open(.thread(containing: post)) }
-                                }
-                            }
+                                   replies: threads[post.id]?.count ?? 0) { open(.thread(containing: post)) }
                     }
                 }
             }
@@ -199,12 +195,49 @@ struct MessageRow: View {
     let grouped: Bool
     let replies: Int
     var status: String?
+    /// Reply in Thread, for channel rows.
+    var reply: (() -> Void)?
+    @State private var choosingEmoji = false
+
+    var body: some View {
+        // Waiting rows have their own menu, and system messages take neither reactions nor replies.
+        if status != nil || !post.type.isEmpty { content }
+        else {
+            content
+                .contextMenu {
+                    ControlGroup {
+                        ForEach(store.reactions.quick(in: post.channelID), id: \.self) { name in
+                            let quick = post.quickReaction(name, userID: store.user?.id)
+                            Button(EmojiSearch.unicode(for: name) ?? ":\(name):") { react(quick.name, add: !quick.mine) }
+                                .accessibilityLabel(quick.mine ? "Remove :\(quick.name):" : "React with :\(quick.name):")
+                        }
+                        Button("Add Reaction", systemImage: "face.smiling") { choosingEmoji = true }
+                    }
+                    if let reply { Button("Reply in Thread", systemImage: "arrowshape.turn.up.left", action: reply) }
+                }
+                .popover(isPresented: $choosingEmoji) {
+                    EmojiChooser { name in
+                        choosingEmoji = false
+                        react(name, add: !post.reactions.contains { $0.emojiName == name && $0.userID == store.user?.id })
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
+        }
+    }
+
+    private func react(_ name: String, add: Bool) {
+        let client = store.client
+        Task {
+            do { try await store.react(name, on: post, added: add) }
+            catch { if store.client === client { store.showError(error) } }
+        }
+    }
 
     private var author: String {
         store.users[post.userID]?.displayName ?? (post.userID.isEmpty ? "System" : "Member " + String(post.userID.prefix(6)))
     }
 
-    var body: some View {
+    private var content: some View {
         HStack(alignment: .top, spacing: 10) {
             if grouped { Color.clear.frame(width: 32, height: 1) }
             else { WorkspaceAvatar(name: author, id: post.userID, size: 32, user: post.userID) }
@@ -227,6 +260,14 @@ struct MessageRow: View {
                 }
                 if !post.fileIDs.isEmpty {
                     PostAttachments(post: post, context: [post], store: store.attachments).padding(.top, 4)
+                }
+                if !post.reactions.isEmpty {
+                    ViewThatFits {
+                        HStack(spacing: 4) { ReactionPills(post: post, store: store, toggle: react) }
+                        ScrollView(.horizontal) { HStack(spacing: 4) { ReactionPills(post: post, store: store, toggle: react) } }
+                            .scrollIndicators(.hidden)
+                    }
+                    .padding(.top, 4)
                 }
                 if replies > 0 {
                     NavigationLink("^[\(replies) reply](inflect: true)", value: JumpRoute.thread(containing: post))

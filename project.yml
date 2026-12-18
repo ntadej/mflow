@@ -130,6 +130,7 @@ targets:
       - Mac/AttachmentCards.swift
       - Mac/AvatarStore.swift
       - Mac/EmojiStore.swift
+      - Mac/ReactionPills.swift
       - Mac/DraftSync.swift
       - Mac/ChannelTimeline.swift
       - Mac/ChannelUnreadActivity.swift
