@@ -210,17 +210,31 @@ struct EmojiImage: View {
     private var poster: some View { Image(decorative: artwork.poster, scale: 1).resizable().scaledToFit() }
 
     var body: some View {
-        #if os(macOS)
         if artwork.isAnimated && !reduceMotion {
             poster.opacity(visible ? 0 : 1).overlay {
                 if visible { EmojiPlayback(artwork: artwork) }
             }
             .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
         } else { poster }
-        #else
-        // shortcut: iOS shows the first frame of animated emoji; port EmojiPlayback with the transcript.
-        poster
+    }
+}
+
+extension EmojiArtwork {
+    fileprivate func play(in layer: CALayer) {
+        layer.removeAnimation(forKey: "frames")
+        let animation = CAKeyframeAnimation(keyPath: "contents")
+        animation.values = frames + [frames.last!]
+        animation.keyTimes = (keyTimes + [1]).map { NSNumber(value: $0) }
+        animation.calculationMode = .discrete
+        animation.duration = duration
+        animation.repeatCount = plays
+        #if os(iOS)
+        // iOS strips removable animations when the app moves to the background.
+        animation.isRemovedOnCompletion = false
         #endif
+        layer.contentsGravity = .resizeAspect
+        layer.contents = frames.last
+        layer.add(animation, forKey: "frames")
     }
 }
 
@@ -238,17 +252,8 @@ private struct EmojiPlayback: NSViewRepresentable {
 
         private func play() {
             guard let layer else { return }
-            layer.removeAnimation(forKey: "frames")
-            guard let artwork, window != nil else { return }
-            let animation = CAKeyframeAnimation(keyPath: "contents")
-            animation.values = artwork.frames + [artwork.frames.last!]
-            animation.keyTimes = (artwork.keyTimes + [1]).map { NSNumber(value: $0) }
-            animation.calculationMode = .discrete
-            animation.duration = artwork.duration
-            animation.repeatCount = artwork.plays
-            layer.contentsGravity = .resizeAspect
-            layer.contents = artwork.frames.last
-            layer.add(animation, forKey: "frames")
+            guard let artwork, window != nil else { layer.removeAnimation(forKey: "frames"); return }
+            artwork.play(in: layer)
         }
     }
 
@@ -261,6 +266,32 @@ private struct EmojiPlayback: NSViewRepresentable {
     }
 
     func updateNSView(_ player: Player, context: Context) { player.artwork = artwork }
+}
+#else
+private struct EmojiPlayback: UIViewRepresentable {
+    let artwork: EmojiArtwork
+
+    final class Player: UIView {
+        var artwork: EmojiArtwork? {
+            didSet { if artwork !== oldValue { play() } }
+        }
+
+        override func didMoveToWindow() { super.didMoveToWindow(); play() }
+
+        private func play() {
+            guard let artwork, window != nil else { layer.removeAnimation(forKey: "frames"); return }
+            artwork.play(in: layer)
+        }
+    }
+
+    func makeUIView(context: Context) -> Player {
+        let player = Player()
+        player.isUserInteractionEnabled = false
+        player.isAccessibilityElement = false
+        return player
+    }
+
+    func updateUIView(_ player: Player, context: Context) { player.artwork = artwork }
 }
 #endif
 
