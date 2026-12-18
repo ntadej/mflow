@@ -15,6 +15,8 @@ struct ChannelView: View {
     @State private var readVisit = InboxReadVisit()
     @State private var readBoundary: Date?
     @State private var latestAtOpening: Date?
+    @State private var openingID: String?
+    @State private var positioned = false
 
     var body: some View {
         // Selection follows the navigation path, so the first frame can still show another channel's posts.
@@ -25,7 +27,7 @@ struct ChannelView: View {
         let firstUnreadID = firstUnread(in: roots)?.id
         let rows = timeline.rows(in: posts, firstUnreadID: firstUnreadID, expandedIDs: expandedIDs, revealing: nil)
         Transcript(store: store, channel: channel, enabled: selected, posts: posts, lastRowID: rows.last?.id,
-                   bottomVisible: $bottomVisible) {
+                   openingID: openingID, bottomVisible: $bottomVisible) {
             if selected && store.canLoadOlder {
                 ProgressView().frame(maxWidth: .infinity).padding()
                     .task(id: roots.first?.id) { await store.loadOlder() }
@@ -67,7 +69,23 @@ struct ChannelView: View {
             if readBoundary == nil { readBoundary = date }
         }
         .onChange(of: selected && store.hasLoadedTimeline, initial: true) { _, loaded in
-            if loaded { latestAtOpening = roots.last?.createdAt ?? .distantPast }
+            // Any post, not just roots: older pages then never pass it, even when the latest page is all replies.
+            if loaded { latestAtOpening = posts.last?.createdAt ?? .distantPast }
+        }
+        .task(id: selected && store.hasLoadedTimeline) {
+            guard selected, store.hasLoadedTimeline, !positioned else { return }
+            // Page back until the divider is loaded, so a long unread run opens at its start.
+            // shortcut: stops after 5 pages and opens at the oldest loaded message; fetch the window at the read marker, as the Mac does, if longer runs matter.
+            for _ in 0..<5 {
+                // The top spinner may already be loading a page while the rows fit on screen.
+                while store.isLoadingOlder { do { try await Task.sleep(for: .milliseconds(100)) } catch { return } }
+                guard let boundary = readBoundary, boundary.timeIntervalSince1970 > 0, store.canLoadOlder,
+                      timeline.roots(in: store.posts).first.map({ $0.createdAt > boundary }) ?? true else { break }
+                await store.loadOlder()
+                guard !Task.isCancelled else { return }
+            }
+            openingID = firstUnread(in: timeline.roots(in: store.posts))?.id
+            positioned = true
         }
         .onChange(of: roots.last?.createdAt) { previous, latest in
             // Messages that arrive while reading at the bottom are not news, so they get no divider.
@@ -84,7 +102,7 @@ struct ChannelView: View {
     }
 
     private var visibleLatestPost: MMPost? {
-        guard showing, store.selectedID == channel.id, store.hasLoadedTimeline, bottomVisible,
+        guard showing, positioned, store.selectedID == channel.id, store.hasLoadedTimeline, bottomVisible,
               scenePhase == .active, !store.isOffline else { return nil }
         return store.inbox.latestReadPost(in: channel, posts: store.posts, hasOlder: store.canLoadOlder,
                                           fetchedLatestID: store.latestFetchedIDs[channel.id], visit: readVisit)
@@ -105,11 +123,14 @@ struct Transcript<Rows: View>: View {
     let enabled: Bool
     let posts: [MMPost]
     let lastRowID: String?
+    /// The row to open at, such as the first unread one, once known; nil stays at the bottom.
+    var openingID: String?
     /// Whether the last row is on screen, for read receipts.
     var bottomVisible: Binding<Bool> = .constant(false)
     @ViewBuilder let rows: Rows
     @State private var position: String?
     @State private var fits = true
+    @State private var visibleIDs: Set<String> = []
 
     var body: some View {
         let queued = enabled ? store.queuedPosts(in: channel.id, rootID: rootID, excluding: posts) : []
@@ -139,21 +160,29 @@ struct Transcript<Rows: View>: View {
             // Never scroll while everything fits: SwiftUI then moves the rows off screen or leaves a gap.
             // For the same reason short content stays at the top rather than bottom-aligned.
             .scrollPosition(id: $position, anchor: .bottom)
-            // shortcut: opens at the bottom, not at the unread divider like the Mac; scroll to it if long unread runs get missed.
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height <= $0.containerSize.height } action: { _, new in fits = new }
+            .onScrollTargetVisibilityChange(idType: String.self) { visibleIDs = Set($0) }
             .onChange(of: lastID) { old, new in
                 // The first rows start from an estimated offset, so scroll once they are laid out.
                 if old == nil { Task { if !fits { position = new } } }
                 else if !fits, position == nil || position == old { position = new }
+            }
+            // Open at the given row once it is known and the rows overflow, whichever comes last.
+            .onChange(of: fits ? nil : openingID) { _, id in
+                // The bottom screen may already show it, and the whole unread run below it.
+                guard let id, !visibleIDs.contains(id) else { return }
+                // A proxy scroll leaves the tracked row behind, so track this row until the reader scrolls.
+                position = id
+                Task { proxy.scrollTo(id, anchor: .top) }
             }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
                 // A growing last row keeps its top, e.g. when an image loads, so pin its bottom again.
                 // The scroll view ignores a scroll issued during its geometry update, hence the Task.
                 if let lastID, !fits, position == lastID { Task { proxy.scrollTo(lastID, anchor: .bottom) } }
             }
-            .onChange(of: fits || position == lastID, initial: true) { _, visible in bottomVisible.wrappedValue = visible }
+            .onChange(of: fits || position == lastID || visibleIDs.contains(lastID ?? ""), initial: true) { _, visible in bottomVisible.wrappedValue = visible }
             .scrollDismissesKeyboard(.interactively)
             .environment(\.messageTeamID, channel.teamID)
             .safeAreaBar(edge: .bottom) {

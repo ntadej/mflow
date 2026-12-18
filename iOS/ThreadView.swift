@@ -17,11 +17,12 @@ struct ThreadView: View {
     @State private var checkedMembership = false
     @State private var followTeam: String?
     @State private var updatingFollow = false
+    @State private var openingID: String?
 
     var body: some View {
         let firstUnreadID = posts.first { unreadIDs.contains($0.id) && $0.rootID == rootID && $0.userID != store.user?.id }?.id
         Transcript(store: store, channel: channel, rootID: rootID, enabled: true, posts: posts, lastRowID: posts.last?.id,
-                   bottomVisible: $bottomVisible) {
+                   openingID: openingID, bottomVisible: $bottomVisible) {
             ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
                 VStack(alignment: .leading, spacing: 0) {
                     if post.id == firstUnreadID { UnreadMessagesDivider() }
@@ -60,6 +61,7 @@ struct ThreadView: View {
             if openingUnread == nil { openingUnread = unreadRequest() }
             store.openedThread(rootID, in: channel.id)
         }
+        .onChange(of: loading) { _, loading in if !loading { openingID = firstUnreadID } }
         .onReceive(store.sentPosts) { post in
             if post.channelID == channel.id, post.rootID == rootID { posts = store.merged(posts, [post]) }
         }
