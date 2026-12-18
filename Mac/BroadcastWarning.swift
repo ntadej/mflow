@@ -5,6 +5,23 @@ import UIKit
 #endif
 import MFlowCore
 
+#if os(iOS)
+/// A Cancel-or-act alert over whatever is on screen, for store code with no view to attach it to.
+@MainActor enum Confirmation {
+    static func ask(_ title: String, message: String, action: String) async -> Bool {
+        let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard var top = window?.rootViewController else { return false }
+        while let presented = top.presentedViewController { top = presented }
+        return await withCheckedContinuation { done in
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: false) })
+            alert.addAction(UIAlertAction(title: action, style: .default) { _ in done.resume(returning: true) })
+            top.present(alert, animated: true)
+        }
+    }
+}
+#endif
+
 struct BroadcastCancelled: LocalizedError {
     var errorDescription: String? { "Channel mention cancelled." }
 }
@@ -59,15 +76,7 @@ struct BroadcastWarning {
     @MainActor static func present(_ warning: BroadcastWarning, in channel: MMChannel) async -> Bool {
         let title = "Send \(warning.mention) to \(channel.workspaceTitle)?"
         #if os(iOS)
-        let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard var top = window?.rootViewController else { return false }
-        while let presented = top.presentedViewController { top = presented }
-        return await withCheckedContinuation { done in
-            let alert = UIAlertController(title: title, message: warning.message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: false) })
-            alert.addAction(UIAlertAction(title: "Send", style: .default) { _ in done.resume(returning: true) })
-            top.present(alert, animated: true)
-        }
+        return await Confirmation.ask(title, message: warning.message, action: "Send")
         #else
         let alert = NSAlert()
         alert.messageText = title

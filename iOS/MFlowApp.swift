@@ -138,6 +138,8 @@ private struct ChannelList: View {
         }
         .opacity(!channel.isDM && store.inbox.sidebarLevel(for: channel) == .muted ? 0.5 : 1)
         .accessibilityHint(Text(verbatim: teamBadge?.name ?? ""))
+        // A direct message is a favorite per team: the chosen team's, or each team's from All Teams.
+        .contextMenu { FavoriteControl(store: store, channel: channel, team: store.workspaceTeams.contains { $0.id == teamID } ? teamID : nil) }
     }
 
     private func expanded(_ group: SidebarGroup) -> Binding<Bool> {
