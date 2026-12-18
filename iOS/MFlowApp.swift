@@ -70,11 +70,7 @@ private struct ChannelList: View {
             .onChange(of: WorkspaceIntegration.shared.pendingRoute, initial: true) { _, pending in
                 guard let route = pending?.route else { return }
                 WorkspaceIntegration.shared.pendingRoute = nil
-                switch route {
-                case .channel(let id), .message(let id, _), .file(let id, _, _): path = [.channel(id)]
-                case .thread(let id, _, _): path = [.channel(id), route]
-                default: break
-                }
+                show(route)
             }
             // A thread keeps its channel selected, so going back shows the channel without reloading it.
             .onChange(of: path) {
@@ -100,6 +96,16 @@ private struct ChannelList: View {
             } message: {
                 if let unsent = store.unsentSummary { Text("Signing out removes \(unsent) from this device.") }
             }
+        }
+        // Mentions, channel names and permalinks in messages open here.
+        .messageReferenceNavigation(store: store, open: show)
+    }
+
+    private func show(_ route: JumpRoute) {
+        switch route {
+        case .channel(let id), .message(let id, _), .file(let id, _, _): path = [.channel(id)]
+        case .thread(let id, _, _): path = [.channel(id), route]
+        default: break
         }
     }
 

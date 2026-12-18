@@ -155,6 +155,7 @@ struct Transcript<Rows: View>: View {
             }
             .onChange(of: fits || position == lastID, initial: true) { _, visible in bottomVisible.wrappedValue = visible }
             .scrollDismissesKeyboard(.interactively)
+            .environment(\.messageTeamID, channel.teamID)
             .safeAreaBar(edge: .bottom) {
                 // Sending follows the bottom, so the new message scrolls into view.
                 Composer(store: store, channel: channel, rootID: rootID, enabled: enabled) { if !fits { position = lastID } }
@@ -192,12 +193,9 @@ struct MessageRow: View {
                         .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                // shortcut: inline Markdown only, no emoji shortcodes, tables or code blocks; port MessageInline later.
-                Text((try? AttributedString(markdown: post.message,
-                                            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                     ?? AttributedString(post.message))
-                    .foregroundStyle(post.type.isEmpty ? .primary : .secondary)
-                    .textSelection(.enabled)
+                if !post.message.isEmpty {
+                    ChannelMarkdown(text: post.message).foregroundStyle(post.type.isEmpty ? .primary : .secondary)
+                }
                 if !post.fileIDs.isEmpty {
                     PostAttachments(post: post, context: [post], store: store.attachments).padding(.top, 4)
                 }
