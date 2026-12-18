@@ -23,21 +23,21 @@ struct MFlowApp: App {
 private struct ChannelList: View {
     let store: ChatStore
     @State private var confirmingSignOut = false
-    @State private var path: [String] = []
+    @State private var path: [JumpRoute] = []
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
                 Section("Channels") {
                     ForEach(store.sidebarChannels) { channel in
-                        NavigationLink(value: channel.id) {
+                        NavigationLink(value: JumpRoute.channel(channel.id)) {
                             Label(channel.workspaceTitle, systemImage: channel.channelSymbol)
                         }
                     }
                 }
                 Section("Direct Messages") {
                     ForEach(store.sidebarDirect) { channel in
-                        NavigationLink(value: channel.id) {
+                        NavigationLink(value: JumpRoute.channel(channel.id)) {
                             Label {
                                 Text(verbatim: channel.workspaceTitle)
                             } icon: {
@@ -48,10 +48,22 @@ private struct ChannelList: View {
                     }
                 }
             }
-            .navigationDestination(for: String.self) { id in
-                if let channel = store.channel(withID: id) { ChannelView(store: store, channel: channel) }
+            .navigationDestination(for: JumpRoute.self) { route in
+                switch route {
+                case .channel(let id):
+                    if let channel = store.channel(withID: id) { ChannelView(store: store, channel: channel) { path.append($0) } }
+                case let .thread(channelID, rootID, _):
+                    if let channel = store.channel(withID: channelID) { ThreadView(store: store, channel: channel, rootID: rootID) }
+                default: EmptyView()
+                }
             }
-            .onChange(of: path) { store.navigate(path.last.map { .channel($0) } ?? .inbox) }
+            // A thread keeps its channel selected, so going back shows the channel without reloading it.
+            .onChange(of: path) {
+                switch path.last {
+                case .channel(let id), .thread(channelID: let id, rootID: _, replyID: _): store.navigate(.channel(id))
+                default: store.navigate(.inbox)
+                }
+            }
             .overlay { if store.isLoadingChannels && store.channels.isEmpty { ProgressView() } }
             .navigationTitle("MFlow")
             .toolbar {

@@ -5,9 +5,9 @@ import SwiftUI
 struct ChannelView: View {
     let store: ChatStore
     let channel: MMChannel
+    let open: (JumpRoute) -> Void
     @State private var timeline = ChannelTimelineCache()
     @State private var expandedIDs: Set<String> = []
-    @State private var position: String?
 
     var body: some View {
         // Selection follows the navigation path, so the first frame can still show another channel's posts.
@@ -16,51 +16,23 @@ struct ChannelView: View {
         let roots = timeline.roots(in: posts)
         let threads = timeline.threads(in: posts, unread: [:])
         let rows = timeline.rows(in: posts, firstUnreadID: nil, expandedIDs: expandedIDs, revealing: nil)
-        let queued = selected ? store.queuedPosts(in: channel.id, rootID: nil, excluding: posts) : []
-        let lastID = queued.last?.id ?? rows.last?.id
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if selected && store.canLoadOlder {
-                        ProgressView().frame(maxWidth: .infinity).padding()
-                            .task(id: roots.first?.id) { await store.loadOlder() }
-                    }
-                    ForEach(rows) { row in
-                        TimelinePostContent(row: row, expandedIDs: $expandedIDs) {
-                            let post = roots[row.index]
-                            MessageRow(store: store, post: post,
-                                       grouped: row.index > 0 && post.groups(with: roots[row.index - 1]),
-                                       replies: threads[post.id]?.count ?? 0)
-                        }
-                    }
-                    ForEach(queued) { entry in
-                        let post = entry.pendingPost(userID: store.user?.id ?? "")
-                        MessageRow(store: store, post: post, grouped: false, replies: 0,
-                                   status: store.isDelivering(entry.id) ? "Sending…" : entry.failure ?? "Waiting to send")
-                            .contextMenu {
-                                Button("Retry", systemImage: "arrow.clockwise") { Task { await store.retryQueued(entry.id) } }
-                                Button("Discard", systemImage: "trash", role: .destructive) { store.discardQueued(entry.id) }
+        Transcript(store: store, channel: channel, enabled: selected, posts: posts, lastRowID: rows.last?.id) {
+            if selected && store.canLoadOlder {
+                ProgressView().frame(maxWidth: .infinity).padding()
+                    .task(id: roots.first?.id) { await store.loadOlder() }
+            }
+            ForEach(rows) { row in
+                TimelinePostContent(row: row, expandedIDs: $expandedIDs) {
+                    let post = roots[row.index]
+                    MessageRow(store: store, post: post,
+                               grouped: row.index > 0 && post.groups(with: roots[row.index - 1]),
+                               replies: threads[post.id]?.count ?? 0)
+                        .contextMenu {
+                            if post.type.isEmpty {
+                                Button("Reply in Thread", systemImage: "arrowshape.turn.up.left") { open(.thread(containing: post)) }
                             }
-                            .disabled(store.isDelivering(entry.id))
-                    }
+                        }
                 }
-                .scrollTargetLayout()
-                .padding(.vertical, 8)
-            }
-            // Track the lowest visible row: older pages then load above it without moving it,
-            // and new messages scroll into view only while it is the last row.
-            .scrollPosition(id: $position, anchor: .bottom)
-            .defaultScrollAnchor(.bottom)
-            .onChange(of: lastID) { old, new in if position == nil || position == old { position = new } }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
-                // A growing last row keeps its top, e.g. when an image loads, so pin its bottom again.
-                // The scroll view ignores a scroll issued during its geometry update, hence the Task.
-                if let lastID, position == lastID { Task { proxy.scrollTo(lastID, anchor: .bottom) } }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaBar(edge: .bottom) {
-                // Sending follows the bottom, so the new message scrolls into view.
-                Composer(store: store, channel: channel, enabled: selected) { position = lastID }
             }
         }
         .overlay {
@@ -77,7 +49,69 @@ struct ChannelView: View {
     }
 }
 
-private struct MessageRow: View {
+/// Messages above a composer, newest at the bottom, followed by those still waiting to send.
+struct Transcript<Rows: View>: View {
+    let store: ChatStore
+    let channel: MMChannel
+    var rootID: String?
+    let enabled: Bool
+    let posts: [MMPost]
+    let lastRowID: String?
+    @ViewBuilder let rows: Rows
+    @State private var position: String?
+    @State private var fits = true
+
+    var body: some View {
+        let queued = enabled ? store.queuedPosts(in: channel.id, rootID: rootID, excluding: posts) : []
+        let lastID = queued.last?.id ?? lastRowID
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    rows
+                    ForEach(queued) { entry in
+                        let post = entry.pendingPost(userID: store.user?.id ?? "")
+                        MessageRow(store: store, post: post, grouped: false, replies: 0,
+                                   status: store.isDelivering(entry.id) ? "Sending…" : entry.failure ?? "Waiting to send")
+                            .contextMenu {
+                                Button("Retry", systemImage: "arrow.clockwise") { Task { await store.retryQueued(entry.id) } }
+                                Button("Discard", systemImage: "trash", role: .destructive) { store.discardQueued(entry.id) }
+                            }
+                            .disabled(store.isDelivering(entry.id))
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.vertical, 8)
+            }
+            // Lay out the first rows in a fresh scroll view: one that grew from empty misplaces them.
+            .id(lastRowID == nil)
+            // Track the lowest visible row: older pages then load above it without moving it,
+            // and new messages scroll into view only while it is the last row.
+            // Never scroll while everything fits: SwiftUI then moves the rows off screen or leaves a gap.
+            // For the same reason short content stays at the top rather than bottom-aligned.
+            .scrollPosition(id: $position, anchor: .bottom)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height <= $0.containerSize.height } action: { _, new in fits = new }
+            .onChange(of: lastID) { old, new in
+                // The first rows start from an estimated offset, so scroll once they are laid out.
+                if old == nil { Task { if !fits { position = new } } }
+                else if !fits, position == nil || position == old { position = new }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
+                // A growing last row keeps its top, e.g. when an image loads, so pin its bottom again.
+                // The scroll view ignores a scroll issued during its geometry update, hence the Task.
+                if let lastID, !fits, position == lastID { Task { proxy.scrollTo(lastID, anchor: .bottom) } }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaBar(edge: .bottom) {
+                // Sending follows the bottom, so the new message scrolls into view.
+                Composer(store: store, channel: channel, rootID: rootID, enabled: enabled) { if !fits { position = lastID } }
+            }
+        }
+    }
+}
+
+struct MessageRow: View {
     let store: ChatStore
     let post: MMPost
     let grouped: Bool
@@ -116,7 +150,8 @@ private struct MessageRow: View {
                     PostAttachments(post: post, context: [post], store: store.attachments).padding(.top, 4)
                 }
                 if replies > 0 {
-                    Text("^[\(replies) reply](inflect: true)").font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                    NavigationLink("^[\(replies) reply](inflect: true)", value: JumpRoute.thread(containing: post))
+                        .font(.caption.weight(.semibold))
                 }
             }
             Spacer(minLength: 0)
@@ -129,22 +164,25 @@ private struct MessageRow: View {
 private struct Composer: View {
     let store: ChatStore
     let channel: MMChannel
+    let rootID: String?
     let enabled: Bool
     let willSend: () -> Void
 
+    private var key: String { rootID.map { channel.id + ":" + $0 } ?? channel.id }
+
     private var draft: Binding<String> {
-        Binding { store.draftText(in: channel.id) } set: {
-            store.setDraftText($0, in: channel.id)
-            if !$0.isEmpty { store.publishTyping(channelID: channel.id) }
+        Binding { store.draftText(in: key) } set: {
+            store.setDraftText($0, in: key)
+            if !$0.isEmpty { store.publishTyping(channelID: channel.id, rootID: rootID) }
         }
     }
 
     private var attachmentCount: Int {
-        store.attachments.staged(for: channel.id).count + store.draftFileIDs(in: channel.id).count
+        store.attachments.staged(for: key).count + store.draftFileIDs(in: key).count
     }
 
     private var canSend: Bool {
-        enabled && !store.isSending && (attachmentCount > 0
+        enabled && !store.isSubmittingDraft(key) && (attachmentCount > 0
             || !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
@@ -164,13 +202,13 @@ private struct Composer: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message \(channel.workspaceTitle)", text: draft, axis: .vertical)
+                TextField(rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…", text: draft, axis: .vertical)
                     .lineLimit(1...6)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .glassEffect(in: .rect(cornerRadius: 20))
                 Button("Send", systemImage: "arrow.up") {
                     willSend()
-                    Task { await store.send() }
+                    Task { await send() }
                 }
                 .labelStyle(.iconOnly).fontWeight(.semibold)
                 .buttonStyle(.glassProminent).buttonBorderShape(.circle).controlSize(.large)
@@ -178,5 +216,12 @@ private struct Composer: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private func send() async {
+        guard let rootID else { await store.send(); return }
+        do { _ = try await store.post(text: draft.wrappedValue, channelID: channel.id, rootID: rootID, stagingKey: key) }
+        catch is BroadcastCancelled {}
+        catch { store.showError(error) }
     }
 }
