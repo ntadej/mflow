@@ -1,3 +1,4 @@
+import CoreSpotlight
 import MFlowCore
 import SwiftUI
 
@@ -18,7 +19,15 @@ struct MFlowApp: App {
                 Button("OK") { store.attachments.message = nil }
             } message: { Text(store.attachments.message ?? "") }
             .background { QuickLookPresenter(store: store.attachments) }
-            .task { await store.start() }
+            .task {
+                WorkspaceIntegration.shared.start(store: store)
+                await store.start()
+            }
+            .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                if let key = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String, let url = URL(string: key) {
+                    WorkspaceIntegration.shared.handle(url)
+                }
+            }
             // Load from the root like the Mac: a pushed view's task can be cancelled mid-load, and reloadPosts drops overlapping calls.
             .task(id: store.selectionVersion) { if store.selectedID != nil { await store.reloadPosts() } }
         }
@@ -55,6 +64,16 @@ private struct ChannelList: View {
                 case let .thread(channelID, rootID, _):
                     if let channel = store.channel(withID: channelID) { ThreadView(store: store, channel: channel, rootID: rootID) }
                 default: EmptyView()
+                }
+            }
+            // Notifications and Spotlight open a channel, or a thread above its channel.
+            .onChange(of: WorkspaceIntegration.shared.pendingRoute, initial: true) { _, pending in
+                guard let route = pending?.route else { return }
+                WorkspaceIntegration.shared.pendingRoute = nil
+                switch route {
+                case .channel(let id), .message(let id, _), .file(let id, _, _): path = [.channel(id)]
+                case .thread(let id, _, _): path = [.channel(id), route]
+                default: break
                 }
             }
             // A thread keeps its channel selected, so going back shows the channel without reloading it.

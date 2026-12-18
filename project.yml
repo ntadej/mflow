@@ -136,6 +136,7 @@ targets:
       - Mac/SidebarPreferences.swift
       - Mac/UnreadBadge.swift
       - Mac/BroadcastWarning.swift
+      - Mac/WorkspaceIntegration.swift
       - Mac/BrowserSignIn.swift
       - Mac/Favorites.swift
       - Mac/SignInView.swift
