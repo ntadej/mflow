@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import XCTest
 @testable import MFlow
@@ -120,6 +122,7 @@ final class ComposerCompletionTests: XCTestCase {
         }
     }
 
+    #if os(macOS)
     func testInboxAndChannelEditorsKeepFocusAndCompleteWithKeyboard() async throws {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
@@ -249,4 +252,5 @@ final class ComposerCompletionTests: XCTestCase {
             XCTAssertEqual(submits, priorSubmits + 1, "Return sends a manually completed shortcode")
         }
     }
+    #endif
 }

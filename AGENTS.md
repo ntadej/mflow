@@ -6,4 +6,6 @@ Leave published fragments in place until `just set-version` clears them. See [th
 
 ## iOS app
 
-The `MFlowiOS` target also compiles the `Mac/` files listed in its `sources` in `project.yml`. Keep AppKit-only code in those files behind `#if os(macOS)`, and check that a change to one of them still builds for iOS with `just ios`.
+The `MFlowiOS` target also compiles the `Mac/` files listed in its `sources` in `project.yml`. Keep AppKit-only code in those files behind `#if os(macOS)`, and check that a change to one of them still passes `just test-ios`.
+
+The `MFlowiOSTests` target reruns the `MacTests/` files listed in its `sources` on iOS. Keep tests that need AppKit or Mac-only views in those files behind `#if os(macOS)`.

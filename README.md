@@ -74,7 +74,7 @@ The implementation follows the server and web client shipped with the correspond
 
 ## Verification
 
-Run `just test` for the core API tests and the signed app-hosted tests. The suites use isolated conversations and generated PDFs. For an authenticated end-to-end check, sign in to your server, send a single-page plot and a slide deck to your self-DM, and reply from the web client while MFlow is open.
+Run `just test` for the core API tests and the signed app-hosted tests on the Mac and in the iOS Simulator, or `just test-mac` or `just test-ios` for one platform. The suites use isolated conversations and generated PDFs. For an authenticated end-to-end check, sign in to your server, send a single-page plot and a slide deck to your self-DM, and reply from the web client while MFlow is open.
 
 ## Existing clients
 

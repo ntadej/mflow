@@ -88,10 +88,17 @@ install-cli:
     if [[ -L "$destination" && "$(readlink "$destination")" == "$helper" ]]; then exit 0; fi
     ln -s "$helper" "$destination"
 
-test: generate test-release
+test: test-release test-mac test-ios
+
+# Run the core API tests and the app-hosted Mac tests.
+test-mac: generate
     swift test
     xcodebuild -project MFlow.xcodeproj -scheme MFlow -configuration Debug -destination 'platform=macOS' test | xcbeautify
-    xcodebuild -project MFlow.xcodeproj -scheme MFlowiOS -configuration Debug -destination 'generic/platform=iOS Simulator' build | xcbeautify
+
+# Run the app-hosted iOS tests in the Simulator on the newest iOS that has this device.
+test-ios device="iPhone 18 Pro": generate
+    xcodebuild -project MFlow.xcodeproj -scheme MFlowiOS -configuration Debug \
+        -destination {{quote("platform=iOS Simulator,OS=latest,name=" + device)}} test | xcbeautify
 
 # Measure first displayed frames for synthetic switches on an unlocked Mac.
 benchmark-transcript: (_benchmark "TranscriptBenchmarkTests")
