@@ -134,6 +134,7 @@ targets:
       - Mac/ChannelTimeline.swift
       - Mac/ChannelUnreadActivity.swift
       - Mac/SidebarPreferences.swift
+      - Mac/UnreadBadge.swift
       - Mac/BroadcastWarning.swift
       - Mac/BrowserSignIn.swift
       - Mac/Favorites.swift

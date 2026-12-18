@@ -24,30 +24,25 @@ private struct ChannelList: View {
     let store: ChatStore
     @State private var confirmingSignOut = false
     @State private var path: [JumpRoute] = []
+    @State private var cache = SidebarRowsCache()
+    @AppStorage("sidebarTeam") private var teamID = ""
+    @AppStorage("collapsedSidebarGroups") private var collapsed = ""
+    @State private var showAllDirect = false
+    @State private var showQuiet = false
 
     var body: some View {
+        let teams = store.workspaceTeams
+        let team = teams.first { $0.id == teamID }
+        let rows = cache.rows(channels: store.channels, favorites: store.visibleFavorites, team: team?.id, preferences: layout)
+        // All Teams marks each channel with its team, like the Mac sidebar.
+        let badges = team == nil ? Dictionary(uniqueKeysWithValues: teams.map { ($0.id, $0) }) : [:]
         NavigationStack(path: $path) {
             List {
-                Section("Channels") {
-                    ForEach(store.sidebarChannels) { channel in
-                        NavigationLink(value: JumpRoute.channel(channel.id)) {
-                            Label(channel.workspaceTitle, systemImage: channel.channelSymbol)
-                        }
-                    }
-                }
-                Section("Direct Messages") {
-                    ForEach(store.sidebarDirect) { channel in
-                        NavigationLink(value: JumpRoute.channel(channel.id)) {
-                            Label {
-                                Text(verbatim: channel.workspaceTitle)
-                            } icon: {
-                                WorkspaceAvatar(name: channel.workspaceTitle, id: channel.id, size: 24,
-                                                user: store.user.flatMap { channel.directPartnerID(for: $0.id) })
-                            }
-                        }
-                    }
+                ForEach(layout.groups.filter { !rows[$0].isEmpty }, id: \.self) { group in
+                    section(group, channels: rows[group], badges: badges)
                 }
             }
+            .listStyle(.sidebar)
             .navigationDestination(for: JumpRoute.self) { route in
                 switch route {
                 case .channel(let id):
@@ -65,7 +60,14 @@ private struct ChannelList: View {
                 }
             }
             .overlay { if store.isLoadingChannels && store.channels.isEmpty { ProgressView() } }
-            .navigationTitle("MFlow")
+            .navigationTitle(team?.name ?? String(localized: "All Teams"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleMenu {
+                Picker("Team", selection: $teamID) {
+                    Text("All Teams").tag("")
+                    ForEach(teams) { Text(verbatim: $0.name).tag($0.id) }
+                }
+            }
             .toolbar {
                 Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right") { confirmingSignOut = true }
             }
@@ -74,6 +76,72 @@ private struct ChannelList: View {
             } message: {
                 if let unsent = store.unsentSummary { Text("Signing out removes \(unsent) from this device.") }
             }
+        }
+    }
+
+    // Folds and sorting follow the Mac sidebar.
+    private func section(_ group: SidebarGroup, channels: [MMChannel], badges: [String: WorkspaceTeam]) -> some View {
+        let quiet = group == .channels ? Set(channels.filter(store.isQuiet).map(\.id)) : []
+        let visible = group == .direct ? (showAllDirect ? channels : store.recentDirect(channels))
+            : channels.filter { showQuiet || !quiet.contains($0.id) }
+        return Section(isExpanded: expanded(group)) {
+            ForEach(visible) { row($0, subdued: group == .channels, teamBadge: badges[$0.teamID]) }
+            if group == .direct && (visible.count < channels.count || showAllDirect) {
+                disclosure(showAllDirect ? "Show fewer" : "\(channels.count - visible.count) more", open: showAllDirect) { showAllDirect.toggle() }
+            }
+            if !quiet.isEmpty {
+                // Inflection leaves "caught-up channel" singular, so only the noun is inflected.
+                disclosure(showQuiet ? "Hide caught-up channels" : "^[\(quiet.count) channel](inflect: true) caught up", open: showQuiet) { showQuiet.toggle() }
+            }
+        } header: {
+            HStack {
+                Text(group.rawValue)
+                Spacer()
+                Menu {
+                    SidebarSectionControls(layout: Binding(get: { layout }, set: { store.inbox.settings.sidebar = $0 }), group: group)
+                } label: { Label("\(group.rawValue) actions", systemImage: "ellipsis") }
+                .labelStyle(.iconOnly)
+            }
+        }
+    }
+
+    private var layout: SidebarPreferences { store.inbox.settings.sidebar ?? SidebarPreferences() }
+
+    private func disclosure(_ title: LocalizedStringKey, open: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label { Text(title) } icon: { Image(systemName: open ? "chevron.up" : "chevron.down") }.foregroundStyle(.secondary)
+        }
+    }
+
+    private func row(_ channel: MMChannel, subdued: Bool, teamBadge: WorkspaceTeam?) -> some View {
+        let activity = SidebarChannelActivity(channel: channel, inbox: store.inbox)
+        return NavigationLink(value: JumpRoute.channel(channel.id)) {
+            HStack {
+                Label {
+                    Text(verbatim: channel.workspaceTitle).fontWeight(activity.emphasized ? .semibold : .regular)
+                } icon: {
+                    if channel.isDM {
+                        WorkspaceAvatar(name: channel.workspaceTitle, id: channel.id, size: 24,
+                                        user: store.user.flatMap { channel.directPartnerID(for: $0.id) })
+                    } else { Image(systemName: channel.channelSymbol) }
+                }
+                Spacer(minLength: 0)
+                if let kind = activity.countBadge { UnreadBadge(kind, count: activity.messages, subdued: subdued) }
+                if activity.showsMentionBadge { UnreadBadge(.mention, count: activity.mentions) }
+                if let teamBadge { TeamIcon(team: teamBadge, size: 22) }
+            }
+        }
+        .opacity(!channel.isDM && store.inbox.sidebarLevel(for: channel) == .muted ? 0.5 : 1)
+        .accessibilityHint(Text(verbatim: teamBadge?.name ?? ""))
+    }
+
+    private func expanded(_ group: SidebarGroup) -> Binding<Bool> {
+        Binding {
+            !collapsed.split(separator: ",").contains(Substring(group.rawValue))
+        } set: { open in
+            var groups = Set(collapsed.split(separator: ",").map(String.init))
+            if open { groups.remove(group.rawValue) } else { groups.insert(group.rawValue) }
+            collapsed = groups.sorted().joined(separator: ",")
         }
     }
 }
