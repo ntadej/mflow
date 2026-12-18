@@ -1,4 +1,5 @@
 import MFlowCore
+import PhotosUI
 import SwiftUI
 
 /// The selected channel's transcript, newest message at the bottom, above a composer.
@@ -167,6 +168,10 @@ private struct Composer: View {
     let rootID: String?
     let enabled: Bool
     let willSend: () -> Void
+    @State private var pickingPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var importingFiles = false
+    @State private var buttonHeight: CGFloat = 0
 
     private var key: String { rootID.map { channel.id + ":" + $0 } ?? channel.id }
 
@@ -177,12 +182,9 @@ private struct Composer: View {
         }
     }
 
-    private var attachmentCount: Int {
-        store.attachments.staged(for: key).count + store.draftFileIDs(in: key).count
-    }
-
     private var canSend: Bool {
-        enabled && !store.isSubmittingDraft(key) && (attachmentCount > 0
+        enabled && !store.isSubmittingDraft(key) && !store.draftRequiresMattermost(in: key)
+            && (!store.attachments.staged(for: key).isEmpty || !store.draftFileIDs(in: key).isEmpty
             || !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
@@ -196,26 +198,77 @@ private struct Composer: View {
                     Button("Dismiss", systemImage: "xmark", action: store.dismissError).labelStyle(.iconOnly)
                 }
             }
-            // shortcut: the iOS composer can't add or remove attachments yet; it sends any a synced draft carries.
-            if attachmentCount > 0 {
-                Label("^[\(attachmentCount) attachment](inflect: true) will be sent", systemImage: "paperclip")
-                    .font(.caption).foregroundStyle(.secondary)
+            RemoteDraftAttachments(store: store, key: key)
+            if store.draftRequiresMattermost(in: key) {
+                Text("Send this draft in Mattermost to preserve its message options.").font(.caption)
             }
+            StagedAttachmentStrip(store: store.attachments, key: key)
             HStack(alignment: .bottom, spacing: 8) {
+                // shortcut: no camera yet; add it with a UIImagePickerController wrapper when asked.
+                Menu {
+                    Button("Photo Library", systemImage: "photo.on.rectangle") { pickingPhotos = true }
+                    Button("Files", systemImage: "folder") { importingFiles = true }
+                } label: { Label("Attach", systemImage: "plus") }
+                .labelStyle(.iconOnly).fontWeight(.semibold)
+                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+                .disabled(!enabled)
                 TextField(rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…", text: draft, axis: .vertical)
                     .lineLimit(1...6)
+                    // On the field, like the Mac: it keeps text drops and pastes, and passes files on.
+                    .dropDestination(for: PickedFile.self) { files, _ in attach(files) }
+                    .modifier(PasteFiles(action: attach))
                     .padding(.horizontal, 14).padding(.vertical, 9)
-                    .glassEffect(in: .rect(cornerRadius: 20))
+                    // One line matches the buttons' height and reads as a capsule, like Messages.
+                    .frame(minHeight: buttonHeight)
+                    .glassEffect(in: .rect(cornerRadius: buttonHeight / 2))
                 Button("Send", systemImage: "arrow.up") {
                     willSend()
                     Task { await send() }
                 }
                 .labelStyle(.iconOnly).fontWeight(.semibold)
                 .buttonStyle(.glassProminent).buttonBorderShape(.circle).controlSize(.large)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { buttonHeight = $0 }
                 .disabled(!canSend)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
+        // Compatible encoding hands over JPEG rather than HEIC, which Mattermost can't preview.
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, selectionBehavior: .ordered,
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+        .onChange(of: photos) {
+            guard !photos.isEmpty else { return }
+            let items = photos
+            photos = []
+            Task { await stage(items) }
+        }
+        .fileImporter(isPresented: $importingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): store.attachments.stage(urls, for: key)
+            case .failure(let error): store.attachments.message = error.localizedDescription
+            }
+        }
+    }
+
+    private func stage(_ items: [PhotosPickerItem]) async {
+        do {
+            for item in items {
+                guard let file = try await item.loadTransferable(type: PickedFile.self) else {
+                    throw CocoaError(.fileReadUnsupportedScheme)
+                }
+                try await stage([file])
+            }
+        } catch { store.attachments.message = error.localizedDescription }
+    }
+
+    private func attach(_ files: [PickedFile]) {
+        Task {
+            do { try await stage(files) } catch { store.attachments.message = error.localizedDescription }
+        }
+    }
+
+    private func stage(_ files: [PickedFile]) async throws {
+        defer { for file in files { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) } }
+        try await store.attachments.stage(urls: files.map(\.url), for: key)
     }
 
     private func send() async {
@@ -223,5 +276,33 @@ private struct Composer: View {
         do { _ = try await store.post(text: draft.wrappedValue, channelID: channel.id, rootID: rootID, stagingKey: key) }
         catch is BroadcastCancelled {}
         catch { store.showError(error) }
+    }
+}
+
+/// A photo, video or file copied out of a picker, drop or paste, whose own file is deleted once the transfer ends.
+private struct PickedFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { try PickedFile(copying: $0.file) }
+        FileRepresentation(importedContentType: .movie) { try PickedFile(copying: $0.file) }
+        FileRepresentation(importedContentType: .data) { try PickedFile(copying: $0.file) }
+    }
+
+    init(copying file: URL) throws {
+        let dir = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        url = dir.appending(component: file.lastPathComponent)
+        try FileManager.default.copyItem(at: file, to: url)
+    }
+}
+
+private struct PasteFiles: ViewModifier {
+    let action: ([PickedFile]) -> Void
+
+    func body(content: Content) -> some View {
+        // shortcut: iOS 26 can't paste attachments, as SwiftUI's paste destination arrived in iOS 27; add a UIKit paste hook if 26 matters.
+        if #available(iOS 27, *) { content.pasteDestination(for: PickedFile.self, action: action) }
+        else { content }
     }
 }

@@ -366,6 +366,23 @@ struct StagedAttachmentStrip: View {
     }
 }
 
+struct RemoteDraftAttachments: View {
+    let store: ChatStore
+    let key: String
+
+    var body: some View {
+        ForEach(store.draftFileIDs(in: key), id: \.self) { id in
+            let name = store.drafts[key]?.base?.files.first { $0.id == id }?.name ?? "Attached file"
+            HStack {
+                Label(name, systemImage: "paperclip")
+                Button { store.removeDraftAttachment(id, in: key) } label: {
+                    Image(systemName: "xmark.circle")
+                }.buttonStyle(.borderless).accessibilityLabel("Remove \(name)")
+            }.font(.caption)
+        }
+    }
+}
+
 extension EnvironmentValues {
     @Entry var inTranscriptTable = false
 }
