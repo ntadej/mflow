@@ -315,6 +315,7 @@ private struct Composer: View {
     let edit: ComposerMessageEdit
     let willSend: () -> Void
     @FocusState private var focused: Bool
+    @State private var choosingEmoji = false
     @State private var selection: TextSelection?
     /// A token just completed, which can still touch the caret, e.g. before punctuation.
     @State private var completed: ComposerToken?
@@ -414,13 +415,25 @@ private struct Composer: View {
                     .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
                     .disabled(!enabled)
                 }
-                TextField(edit.post != nil ? "Edit message" : rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…",
-                          text: input, selection: $selection, axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    // On the field, like the Mac: it keeps text drops and pastes, and passes files on.
-                    .dropDestination(for: PickedFile.self) { files, _ in attach(files) }
-                    .modifier(PasteFiles(action: attach))
+                HStack(alignment: .bottom, spacing: 6) {
+                    TextField(edit.post != nil ? "Edit message" : rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…",
+                              text: input, selection: $selection, axis: .vertical)
+                        .lineLimit(1...6)
+                        .focused($focused)
+                        // On the field, like the Mac: it keeps text drops and pastes, and passes files on.
+                        .dropDestination(for: PickedFile.self) { files, _ in attach(files) }
+                        .modifier(PasteFiles(action: attach))
+                    Button("Insert Emoji", systemImage: "face.smiling") { choosingEmoji = true }
+                        .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                        .popover(isPresented: $choosingEmoji) {
+                            EmojiChooser { name in
+                                choosingEmoji = false
+                                replace(selectedRange(in: input.wrappedValue), with: EmojiSearch.insertion(for: name))
+                                focused = true
+                            }
+                            .presentationCompactAdaptation(.popover)
+                        }
+                }
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     // One line matches the buttons' height and reads as a capsule, like Messages.
                     .frame(minHeight: buttonHeight)
@@ -475,13 +488,26 @@ private struct Composer: View {
     }
 
     private func complete(_ token: ComposerToken, with match: ComposerMatch) {
-        let text = input.wrappedValue
-        guard let (replacement, range) = token.insertion(of: match.value, into: text) else { return }
-        let updated = (text as NSString).replacingCharacters(in: range, with: replacement)
+        guard let (replacement, range) = token.insertion(of: match.value, into: input.wrappedValue) else { return }
+        let caret = replace(range, with: replacement)
+        completed = ComposerToken(input.wrappedValue, selection: caret)
+    }
+
+    /// The selected text, or the end when the field has no caret, e.g. before it was first focused.
+    private func selectedRange(in text: String) -> NSRange {
+        guard case .selection(let range)? = selection?.indices, range.upperBound <= text.endIndex else {
+            return NSRange(location: (text as NSString).length, length: 0)
+        }
+        return NSRange(range, in: text)
+    }
+
+    /// Replaces text in the field and puts the caret after the replacement.
+    @discardableResult private func replace(_ range: NSRange, with replacement: String) -> NSRange {
+        let updated = (input.wrappedValue as NSString).replacingCharacters(in: range, with: replacement)
         let caret = NSRange(location: range.location + (replacement as NSString).length, length: 0)
         input.wrappedValue = updated
         if let end = Range(caret, in: updated) { selection = TextSelection(insertionPoint: end.lowerBound) }
-        completed = ComposerToken(updated, selection: caret)
+        return caret
     }
 
     private func stage(_ items: [PhotosPickerItem]) async {
