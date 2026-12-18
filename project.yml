@@ -133,6 +133,7 @@ targets:
       - Mac/ReactionPills.swift
       - Mac/ComposerSuggestions.swift
       - Mac/TypingIndicator.swift
+      - Mac/ComposerMessageEdit.swift
       - Mac/DraftSync.swift
       - Mac/ChannelTimeline.swift
       - Mac/ChannelUnreadActivity.swift

@@ -1498,6 +1498,15 @@ extension ChatStore {
         contentRevision += 1
     }
 
+    func deleteMessage(_ post: MMPost) async throws {
+        guard let client else { throw MattermostError.invalidToken }
+        try await client.deleteMessage(post.id)
+        guard self.client === client else { throw CancellationError() }
+        await applyPostEvent(post, event: "post_deleted")
+        guard self.client === client else { throw CancellationError() }
+        contentRevision += 1
+    }
+
     private func applyPostEvent(_ post: MMPost, event: String) async {
         guard let session = client else { return }
         // Activity in a different channel must not decode its entire history on the UI thread.

@@ -127,6 +127,7 @@ struct Transcript<Rows: View>: View {
     @State private var position: String?
     @State private var fits = true
     @State private var visibleIDs: Set<String> = []
+    @State private var edit = ComposerMessageEdit()
 
     var body: some View {
         let queued = enabled ? store.queuedPosts(in: channel.id, rootID: rootID, excluding: posts) : []
@@ -181,12 +182,13 @@ struct Transcript<Rows: View>: View {
             .onChange(of: fits || position == lastID || visibleIDs.contains(lastID ?? ""), initial: true) { _, visible in bottomVisible.wrappedValue = visible }
             .scrollDismissesKeyboard(.interactively)
             .environment(\.messageTeamID, channel.teamID)
+            .environment(\.messageEdit, edit)
             .safeAreaBar(edge: .bottom) {
                 VStack(spacing: 0) {
                     // Typing is known per channel, not per thread, as on the Mac.
                     if rootID == nil { TypingIndicator(people: store.typingPeople(in: channel.id)).padding(.trailing, 14) }
                     // Sending follows the bottom, so the new message scrolls into view.
-                    Composer(store: store, channel: channel, rootID: rootID, enabled: enabled, posts: posts) { if !fits { position = lastID } }
+                    Composer(store: store, channel: channel, rootID: rootID, enabled: enabled, posts: posts, edit: edit) { if !fits { position = lastID } }
                 }
             }
         }
@@ -201,7 +203,9 @@ struct MessageRow: View {
     var status: String?
     /// Reply in Thread, for channel rows.
     var reply: (() -> Void)?
+    @Environment(\.messageEdit) private var edit
     @State private var choosingEmoji = false
+    @State private var deleting = false
 
     var body: some View {
         // Waiting rows have their own menu, and system messages take neither reactions nor replies.
@@ -218,6 +222,20 @@ struct MessageRow: View {
                         Button("Add Reaction", systemImage: "face.smiling") { choosingEmoji = true }
                     }
                     if let reply { Button("Reply in Thread", systemImage: "arrowshape.turn.up.left", action: reply) }
+                    if post.userID == store.user?.id, let edit {
+                        Divider()
+                        Button("Edit Message", systemImage: "pencil") { edit.begin(post) }.disabled(edit.post != nil)
+                        Button("Delete Message…", systemImage: "trash", role: .destructive) { deleting = true }
+                    }
+                }
+                .confirmationDialog("Delete this message?", isPresented: $deleting, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
+                        let client = store.client
+                        Task {
+                            do { try await store.deleteMessage(post) }
+                            catch { if store.client === client { store.showError(error) } }
+                        }
+                    }
                 }
                 .popover(isPresented: $choosingEmoji) {
                     EmojiChooser { name in
@@ -262,6 +280,7 @@ struct MessageRow: View {
                 if !post.message.isEmpty {
                     ChannelMarkdown(text: post.message).foregroundStyle(post.type.isEmpty ? .primary : .secondary)
                 }
+                if post.editedAt != nil { Text("Edited").font(.caption2).foregroundStyle(.tertiary) }
                 if !post.fileIDs.isEmpty {
                     PostAttachments(post: post, context: [post], store: store.attachments).padding(.top, 4)
                 }
@@ -292,7 +311,10 @@ private struct Composer: View {
     let enabled: Bool
     /// Recent speakers rank first in @ suggestions.
     let posts: [MMPost]
+    /// Editing a sent message borrows the field, like the Mac.
+    let edit: ComposerMessageEdit
     let willSend: () -> Void
+    @FocusState private var focused: Bool
     @State private var selection: TextSelection?
     /// A token just completed, which can still touch the caret, e.g. before punctuation.
     @State private var completed: ComposerToken?
@@ -311,15 +333,20 @@ private struct Composer: View {
         }
     }
 
+    private var input: Binding<String> {
+        edit.post == nil ? draft : Binding { edit.text } set: { edit.text = $0 }
+    }
+
     private var canSend: Bool {
-        enabled && !store.isSubmittingDraft(key) && !store.draftRequiresMattermost(in: key)
+        if edit.post != nil { return edit.canSave }
+        return enabled && !store.isSubmittingDraft(key) && !store.draftRequiresMattermost(in: key)
             && (!store.attachments.staged(for: key).isEmpty || !store.draftFileIDs(in: key).isEmpty
             || !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// The @person, :emoji: or ~channel being typed at the caret.
     private var token: ComposerToken? {
-        let text = draft.wrappedValue
+        let text = input.wrappedValue
         guard case .selection(let range)? = selection?.indices, range.upperBound <= text.endIndex else { return nil }
         return ComposerToken(text, selection: NSRange(range, in: text))
     }
@@ -362,22 +389,35 @@ private struct Composer: View {
                     Button("Dismiss", systemImage: "xmark", action: store.dismissError).labelStyle(.iconOnly)
                 }
             }
-            RemoteDraftAttachments(store: store, key: key)
-            if store.draftRequiresMattermost(in: key) {
-                Text("Send this draft in Mattermost to preserve its message options.").font(.caption)
+            if edit.post != nil {
+                HStack {
+                    Label("Editing message", systemImage: "pencil").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { edit.cancel() }
+                }.font(.caption).padding(.horizontal, 4)
+                if let error = edit.error { Text(verbatim: error).font(.caption).foregroundStyle(.red) }
+            } else {
+                RemoteDraftAttachments(store: store, key: key)
+                if store.draftRequiresMattermost(in: key) {
+                    Text("Send this draft in Mattermost to preserve its message options.").font(.caption)
+                }
+                StagedAttachmentStrip(store: store.attachments, key: key)
             }
-            StagedAttachmentStrip(store: store.attachments, key: key)
             HStack(alignment: .bottom, spacing: 8) {
-                // shortcut: no camera yet; add it with a UIImagePickerController wrapper when asked.
-                Menu {
-                    Button("Photo Library", systemImage: "photo.on.rectangle") { pickingPhotos = true }
-                    Button("Files", systemImage: "folder") { importingFiles = true }
-                } label: { Label("Attach", systemImage: "plus") }
-                .labelStyle(.iconOnly).fontWeight(.semibold)
-                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
-                .disabled(!enabled)
-                TextField(rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…", text: draft, selection: $selection, axis: .vertical)
+                if edit.post == nil {
+                    // shortcut: no camera yet; add it with a UIImagePickerController wrapper when asked.
+                    Menu {
+                        Button("Photo Library", systemImage: "photo.on.rectangle") { pickingPhotos = true }
+                        Button("Files", systemImage: "folder") { importingFiles = true }
+                    } label: { Label("Attach", systemImage: "plus") }
+                    .labelStyle(.iconOnly).fontWeight(.semibold)
+                    .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+                    .disabled(!enabled)
+                }
+                TextField(edit.post != nil ? "Edit message" : rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…",
+                          text: input, selection: $selection, axis: .vertical)
                     .lineLimit(1...6)
+                    .focused($focused)
                     // On the field, like the Mac: it keeps text drops and pastes, and passes files on.
                     .dropDestination(for: PickedFile.self) { files, _ in attach(files) }
                     .modifier(PasteFiles(action: attach))
@@ -385,9 +425,12 @@ private struct Composer: View {
                     // One line matches the buttons' height and reads as a capsule, like Messages.
                     .frame(minHeight: buttonHeight)
                     .glassEffect(in: .rect(cornerRadius: buttonHeight / 2))
-                Button("Send", systemImage: "arrow.up") {
-                    willSend()
-                    Task { await send() }
+                Button(edit.post != nil ? "Save" : "Send", systemImage: edit.post != nil ? "checkmark" : "arrow.up") {
+                    if edit.post != nil { Task { await edit.save(in: store) } }
+                    else {
+                        willSend()
+                        Task { await send() }
+                    }
                 }
                 .labelStyle(.iconOnly).fontWeight(.semibold)
                 .buttonStyle(.glassProminent).buttonBorderShape(.circle).controlSize(.large)
@@ -395,7 +438,13 @@ private struct Composer: View {
                 .disabled(!canSend)
             }
         }
+        .disabled(edit.saving)
         .padding(.horizontal, 12).padding(.vertical, 8)
+        .onChange(of: edit.post?.id) { _, editing in
+            // Put the caret at the end of the message being edited.
+            selection = editing == nil ? nil : TextSelection(insertionPoint: edit.text.endIndex)
+            if editing != nil { focused = true }
+        }
         // Compatible encoding hands over JPEG rather than HEIC, which Mattermost can't preview.
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, selectionBehavior: .ordered,
                       matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
@@ -426,11 +475,11 @@ private struct Composer: View {
     }
 
     private func complete(_ token: ComposerToken, with match: ComposerMatch) {
-        let text = draft.wrappedValue
+        let text = input.wrappedValue
         guard let (replacement, range) = token.insertion(of: match.value, into: text) else { return }
         let updated = (text as NSString).replacingCharacters(in: range, with: replacement)
         let caret = NSRange(location: range.location + (replacement as NSString).length, length: 0)
-        draft.wrappedValue = updated
+        input.wrappedValue = updated
         if let end = Range(caret, in: updated) { selection = TextSelection(insertionPoint: end.lowerBound) }
         completed = ComposerToken(updated, selection: caret)
     }
