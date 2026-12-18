@@ -216,8 +216,18 @@ struct MessageRow: View {
                     ControlGroup {
                         ForEach(store.reactions.quick(in: post.channelID), id: \.self) { name in
                             let quick = post.quickReaction(name, userID: store.user?.id)
-                            Button(EmojiSearch.unicode(for: name) ?? ":\(name):") { react(quick.name, add: !quick.mine) }
-                                .accessibilityLabel(quick.mine ? "Remove :\(quick.name):" : "React with :\(quick.name):")
+                            Button { react(quick.name, add: !quick.mine) } label: {
+                                // A menu can't draw views, so a custom emoji goes in as a still of its first frame.
+                                // The menu shows its name too, which VoiceOver needs; icon-only labels lose it.
+                                if EmojiSearch.unicode(for: name) == nil, let artwork = store.emoji.artwork(named: name) {
+                                    let poster = artwork.poster
+                                    Label {
+                                        Text(verbatim: ":\(name):")
+                                    } icon: {
+                                        Image(decorative: poster, scale: CGFloat(max(poster.width, poster.height)) / 22).renderingMode(.original)
+                                    }
+                                } else { Text(verbatim: EmojiSearch.unicode(for: name) ?? ":\(name):") }
+                            }
                         }
                         Button("Add Reaction", systemImage: "face.smiling") { choosingEmoji = true }
                     }
