@@ -150,6 +150,8 @@ targets:
       - Mac/Favorites.swift
       - Mac/SignInView.swift
       - Shared/TransferMailbox.swift
+      - path: Mac/StandardEmoji.tsv
+        buildPhase: resources
       - Mac/Assets.xcassets
       - path: Packaging/AppIcon/MFlow.icon
         type: file
