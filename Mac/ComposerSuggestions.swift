@@ -212,6 +212,20 @@ struct ComposerMatchLabel: View {
 }
 
 extension ComposerToken {
+    /// After one typed space or punctuation mark, the text with the smiley before it as its emoji,
+    /// like the Mac editor, and the caret just after the typed mark.
+    static func convertingSmiley(typed new: String, after old: String) -> (text: String, caret: NSRange)? {
+        guard new.count == old.count + 1 else { return nil }
+        let shared = zip(old, new).prefix { $0 == $1 }.count
+        let index = new.index(new.startIndex, offsetBy: shared)
+        let typed = new[index]
+        guard typed.isWhitespace || ".,!?;".contains(typed),
+              new[new.index(after: index)...] == old[old.index(old.startIndex, offsetBy: shared)...],
+              let match = smiley(atEndOf: new[..<index]) else { return nil }
+        let caret = match.range.location + (match.emoji as NSString).length + String(typed).utf16.count
+        return ((new as NSString).replacingCharacters(in: match.range, with: match.emoji), NSRange(location: caret, length: 0))
+    }
+
     var suggestionsLabel: String {
         switch trigger {
         case "@": "Suggested people"

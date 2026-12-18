@@ -316,6 +316,7 @@ private struct Composer: View {
     let willSend: () -> Void
     @FocusState private var focused: Bool
     @State private var choosingEmoji = false
+    @State private var previewing = false
     @State private var selection: TextSelection?
     /// A token just completed, which can still touch the caret, e.g. before punctuation.
     @State private var completed: ComposerToken?
@@ -339,6 +340,7 @@ private struct Composer: View {
     }
 
     private var canSend: Bool {
+        if previewing { return false }
         if edit.post != nil { return edit.canSave }
         return enabled && !store.isSubmittingDraft(key) && !store.draftRequiresMattermost(in: key)
             && (!store.attachments.staged(for: key).isEmpty || !store.draftFileIDs(in: key).isEmpty
@@ -416,15 +418,28 @@ private struct Composer: View {
                     .disabled(!enabled)
                 }
                 HStack(alignment: .bottom, spacing: 6) {
-                    TextField(edit.post != nil ? "Edit message" : rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…",
-                              text: input, selection: $selection, axis: .vertical)
-                        .lineLimit(1...6)
-                        .focused($focused)
-                        // On the field, like the Mac: it keeps text drops and pastes, and passes files on.
-                        .dropDestination(for: PickedFile.self) { files, _ in attach(files) }
-                        .modifier(PasteFiles(action: attach))
+                    ZStack(alignment: .topLeading) {
+                        if previewing { ComposerPreview(text: input.wrappedValue, inset: 0) }
+                        TextField(edit.post != nil ? "Edit message" : rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…",
+                                  text: input, selection: $selection, axis: .vertical)
+                            .lineLimit(1...6)
+                            .focused($focused)
+                            // On the field, like the Mac: it keeps text drops and pastes, and passes files on.
+                            .dropDestination(for: PickedFile.self) { files, _ in attach(files) }
+                            .modifier(PasteFiles(action: attach))
+                            // Keep the field alive and its height under the preview, so it keeps its caret and nothing moves.
+                            .opacity(previewing ? 0 : 1)
+                            .disabled(previewing).accessibilityHidden(previewing)
+                    }
+                    if previewing || !input.wrappedValue.isEmpty {
+                        Button(previewing ? "Return to Editing" : "Preview", systemImage: previewing ? "eye.fill" : "eye") {
+                            previewing.toggle()
+                            focused = !previewing
+                        }
+                        .labelStyle(.iconOnly).foregroundStyle(previewing ? Color.accentColor : .secondary)
+                    }
                     Button("Insert Emoji", systemImage: "face.smiling") { choosingEmoji = true }
-                        .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                        .labelStyle(.iconOnly).foregroundStyle(.secondary).disabled(previewing)
                         .popover(isPresented: $choosingEmoji) {
                             EmojiChooser { name in
                                 choosingEmoji = false
@@ -439,6 +454,7 @@ private struct Composer: View {
                     .frame(minHeight: buttonHeight)
                     .glassEffect(in: .rect(cornerRadius: buttonHeight / 2))
                 Button(edit.post != nil ? "Save" : "Send", systemImage: edit.post != nil ? "checkmark" : "arrow.up") {
+                    input.wrappedValue = ComposerToken.finishingSmiley(in: input.wrappedValue)
                     if edit.post != nil { Task { await edit.save(in: store) } }
                     else {
                         willSend()
@@ -453,7 +469,15 @@ private struct Composer: View {
         }
         .disabled(edit.saving)
         .padding(.horizontal, 12).padding(.vertical, 8)
+        .onChange(of: input.wrappedValue.isEmpty) { _, empty in if empty { previewing = false } }
+        .onChange(of: input.wrappedValue) { old, new in
+            // The field ignores a change made while it writes, so convert a typed smiley here.
+            guard let converted = ComposerToken.convertingSmiley(typed: new, after: old) else { return }
+            input.wrappedValue = converted.text
+            if let caret = Range(converted.caret, in: converted.text) { selection = TextSelection(insertionPoint: caret.lowerBound) }
+        }
         .onChange(of: edit.post?.id) { _, editing in
+            previewing = false
             // Put the caret at the end of the message being edited.
             selection = editing == nil ? nil : TextSelection(insertionPoint: edit.text.endIndex)
             if editing != nil { focused = true }

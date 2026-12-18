@@ -134,6 +134,7 @@ targets:
       - Mac/ComposerSuggestions.swift
       - Mac/TypingIndicator.swift
       - Mac/ComposerMessageEdit.swift
+      - Mac/ComposerPreview.swift
       - Mac/DraftSync.swift
       - Mac/ChannelTimeline.swift
       - Mac/ChannelUnreadActivity.swift

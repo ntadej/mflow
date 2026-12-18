@@ -148,22 +148,6 @@ struct ChannelComposer: View {
     }
 }
 
-struct ComposerPreview: View {
-    let text: String
-    @State private var contentHeight: CGFloat = 22
-
-    var body: some View {
-        ScrollView {
-            ChannelMarkdown(text: ComposerToken.finishingSmiley(in: text))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 3)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(160, max(22, contentHeight)))
-    }
-}
-
 struct ComposerPreviewButton: View {
     let text: String
     @Binding var previewing: Bool

@@ -45,6 +45,18 @@ final class ComposerCompletionTests: XCTestCase {
         XCTAssertEqual(results.first?.displayName, "Updated")
     }
 
+    func testTypedSmileyConversion() {
+        func converted(_ new: String, _ old: String) -> String? { ComposerToken.convertingSmiley(typed: new, after: old)?.text }
+        XCTAssertEqual(converted("hi :) ", "hi :)"), "hi 🙂 ")
+        XCTAssertEqual(ComposerToken.convertingSmiley(typed: "hi :) ", after: "hi :)")?.caret, NSRange(location: 6, length: 0))
+        XCTAssertEqual(converted("a :), b", "a :) b"), "a 🙂, b")
+        XCTAssertEqual(ComposerToken.convertingSmiley(typed: "a :), b", after: "a :) b")?.caret, NSRange(location: 5, length: 0))
+        XCTAssertNil(converted("hi :)x", "hi :)"))
+        XCTAssertNil(converted("hi :", "hi :)"))
+        XCTAssertNil(converted("`:) ", "`:)"))
+        XCTAssertNil(converted("x:) ", "x:)"))
+    }
+
     func testSmileyBoundariesAndLiterals() {
         for (face, emoji) in [(":D", "😁"), (":-D", "😁"), (":)", "🙂"), (";)", "😉"), (":P", "😛"),
                               (":(", "🙁"), (":'(", "😢"), (":O", "😮"), ("<3", "❤️")] {
