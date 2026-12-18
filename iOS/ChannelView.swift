@@ -183,7 +183,7 @@ struct Transcript<Rows: View>: View {
             .environment(\.messageTeamID, channel.teamID)
             .safeAreaBar(edge: .bottom) {
                 // Sending follows the bottom, so the new message scrolls into view.
-                Composer(store: store, channel: channel, rootID: rootID, enabled: enabled) { if !fits { position = lastID } }
+                Composer(store: store, channel: channel, rootID: rootID, enabled: enabled, posts: posts) { if !fits { position = lastID } }
             }
         }
     }
@@ -286,7 +286,13 @@ private struct Composer: View {
     let channel: MMChannel
     let rootID: String?
     let enabled: Bool
+    /// Recent speakers rank first in @ suggestions.
+    let posts: [MMPost]
     let willSend: () -> Void
+    @State private var selection: TextSelection?
+    /// A token just completed, which can still touch the caret, e.g. before punctuation.
+    @State private var completed: ComposerToken?
+    @State private var searchedPeople: (token: ComposerToken, members: [MMUser])?
     @State private var pickingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var importingFiles = false
@@ -307,8 +313,43 @@ private struct Composer: View {
             || !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
+    /// The @person, :emoji: or ~channel being typed at the caret.
+    private var token: ComposerToken? {
+        let text = draft.wrappedValue
+        guard case .selection(let range)? = selection?.indices, range.upperBound <= text.endIndex else { return nil }
+        return ComposerToken(text, selection: NSRange(range, in: text))
+    }
+
+    private func suggestions(for token: ComposerToken) -> [ComposerMatch] {
+        switch token.trigger {
+        case "@":
+            let members = searchedPeople.flatMap { $0.token == token ? $0.members : nil } ?? []
+            return store.peopleSuggestions(channelID: channel.id, rootID: rootID, posts: posts).matches(token.query, members: members)
+        case ":": return store.emojiSuggestions(for: token)
+        default: return store.channelSuggestions(for: token, channelID: channel.id)
+        }
+    }
+
     var body: some View {
+        let token = token.flatMap { $0 == completed ? nil : $0 }
         VStack(alignment: .leading, spacing: 6) {
+            if let token {
+                // Five rows leave room for the transcript above the keyboard.
+                let matches = suggestions(for: token).prefix(5)
+                if !matches.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(matches) { match in
+                            Button { complete(token, with: match) } label: {
+                                ComposerMatchLabel(match: match, trigger: token.trigger, emoji: store.emoji)
+                                    .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .glassEffect(in: .rect(cornerRadius: 22))
+                    .accessibilityElement(children: .contain).accessibilityLabel(token.suggestionsLabel)
+                }
+            }
             if let message = store.errorMessage {
                 HStack(alignment: .firstTextBaseline) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -331,7 +372,7 @@ private struct Composer: View {
                 .labelStyle(.iconOnly).fontWeight(.semibold)
                 .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
                 .disabled(!enabled)
-                TextField(rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…", text: draft, axis: .vertical)
+                TextField(rootID == nil ? "Message \(channel.workspaceTitle)" : "Reply in thread…", text: draft, selection: $selection, axis: .vertical)
                     .lineLimit(1...6)
                     // On the field, like the Mac: it keeps text drops and pastes, and passes files on.
                     .dropDestination(for: PickedFile.self) { files, _ in attach(files) }
@@ -360,12 +401,34 @@ private struct Composer: View {
             photos = []
             Task { await stage(items) }
         }
+        .onChange(of: self.token) { _, next in if next != completed { completed = nil } }
+        .task(id: token) {
+            // People beyond the loaded transcript come from a search; emoji wait for the catalog.
+            guard let token else { return }
+            if token.trigger == ":" { await store.emoji.waitForCatalog(); return }
+            guard token.trigger == "@", !token.query.isEmpty, !store.isOffline, let client = store.client else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(180))
+                let members = try await client.searchPeople(token.query, channelID: channel.id)
+                if store.client === client { searchedPeople = (token, members) }
+            } catch {}
+        }
         .fileImporter(isPresented: $importingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): store.attachments.stage(urls, for: key)
             case .failure(let error): store.attachments.message = error.localizedDescription
             }
         }
+    }
+
+    private func complete(_ token: ComposerToken, with match: ComposerMatch) {
+        let text = draft.wrappedValue
+        guard let (replacement, range) = token.insertion(of: match.value, into: text) else { return }
+        let updated = (text as NSString).replacingCharacters(in: range, with: replacement)
+        let caret = NSRange(location: range.location + (replacement as NSString).length, length: 0)
+        draft.wrappedValue = updated
+        if let end = Range(caret, in: updated) { selection = TextSelection(insertionPoint: end.lowerBound) }
+        completed = ComposerToken(updated, selection: caret)
     }
 
     private func stage(_ items: [PhotosPickerItem]) async {
