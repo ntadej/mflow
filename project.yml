@@ -133,6 +133,7 @@ targets:
       - Mac/DraftSync.swift
       - Mac/ChannelTimeline.swift
       - Mac/ChannelUnreadActivity.swift
+      - Mac/ThreadDirectory.swift
       - Mac/SidebarPreferences.swift
       - Mac/UnreadBadge.swift
       - Mac/BroadcastWarning.swift

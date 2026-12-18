@@ -7,8 +7,14 @@ struct ChannelView: View {
     let store: ChatStore
     let channel: MMChannel
     let open: (JumpRoute) -> Void
+    @Environment(\.scenePhase) private var scenePhase
     @State private var timeline = ChannelTimelineCache()
     @State private var expandedIDs: Set<String> = []
+    @State private var showing = false
+    @State private var bottomVisible = false
+    @State private var readVisit = InboxReadVisit()
+    @State private var readBoundary: Date?
+    @State private var latestAtOpening: Date?
 
     var body: some View {
         // Selection follows the navigation path, so the first frame can still show another channel's posts.
@@ -16,23 +22,29 @@ struct ChannelView: View {
         let posts = selected ? store.posts : []
         let roots = timeline.roots(in: posts)
         let threads = timeline.threads(in: posts, unread: [:])
-        let rows = timeline.rows(in: posts, firstUnreadID: nil, expandedIDs: expandedIDs, revealing: nil)
-        Transcript(store: store, channel: channel, enabled: selected, posts: posts, lastRowID: rows.last?.id) {
+        let firstUnreadID = firstUnread(in: roots)?.id
+        let rows = timeline.rows(in: posts, firstUnreadID: firstUnreadID, expandedIDs: expandedIDs, revealing: nil)
+        Transcript(store: store, channel: channel, enabled: selected, posts: posts, lastRowID: rows.last?.id,
+                   bottomVisible: $bottomVisible) {
             if selected && store.canLoadOlder {
                 ProgressView().frame(maxWidth: .infinity).padding()
                     .task(id: roots.first?.id) { await store.loadOlder() }
             }
             ForEach(rows) { row in
-                TimelinePostContent(row: row, expandedIDs: $expandedIDs) {
-                    let post = roots[row.index]
-                    MessageRow(store: store, post: post,
-                               grouped: row.index > 0 && post.groups(with: roots[row.index - 1]),
-                               replies: threads[post.id]?.count ?? 0)
-                        .contextMenu {
-                            if post.type.isEmpty {
-                                Button("Reply in Thread", systemImage: "arrowshape.turn.up.left") { open(.thread(containing: post)) }
+                let unread = roots[row.index].id == firstUnreadID
+                VStack(alignment: .leading, spacing: 0) {
+                    if unread { UnreadMessagesDivider() }
+                    TimelinePostContent(row: row, expandedIDs: $expandedIDs) {
+                        let post = roots[row.index]
+                        MessageRow(store: store, post: post,
+                                   grouped: !unread && row.index > 0 && post.groups(with: roots[row.index - 1]),
+                                   replies: threads[post.id]?.count ?? 0)
+                            .contextMenu {
+                                if post.type.isEmpty {
+                                    Button("Reply in Thread", systemImage: "arrowshape.turn.up.left") { open(.thread(containing: post)) }
+                                }
                             }
-                        }
+                    }
                 }
             }
         }
@@ -47,6 +59,41 @@ struct ChannelView: View {
         }
         .navigationTitle(channel.workspaceTitle)
         .navigationBarTitleDisplayMode(.inline)
+        // A pushed thread covers the channel, so it must not mark the channel read.
+        .onAppear { showing = true }
+        .onDisappear { showing = false }
+        // Keep the divider where it was on opening, after reading moves the cursor.
+        .onChange(of: store.inbox.memberships[channel.id]?.lastViewedAt, initial: true) { _, date in
+            if readBoundary == nil { readBoundary = date }
+        }
+        .onChange(of: selected && store.hasLoadedTimeline, initial: true) { _, loaded in
+            if loaded { latestAtOpening = roots.last?.createdAt ?? .distantPast }
+        }
+        .onChange(of: roots.last?.createdAt) { previous, latest in
+            // Messages that arrive while reading at the bottom are not news, so they get no divider.
+            guard let opening = latestAtOpening, let latest, latest > max(opening, previous ?? .distantPast),
+                  bottomVisible, scenePhase == .active else { return }
+            readBoundary = latest
+        }
+        .task(id: visibleLatestPost?.id) {
+            guard let latest = visibleLatestPost else { return }
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            guard visibleLatestPost?.id == latest.id else { return }
+            await store.inbox.viewedLatest(channel: channel, through: latest.createdAt, visit: readVisit)
+        }
+    }
+
+    private var visibleLatestPost: MMPost? {
+        guard showing, store.selectedID == channel.id, store.hasLoadedTimeline, bottomVisible,
+              scenePhase == .active, !store.isOffline else { return nil }
+        return store.inbox.latestReadPost(in: channel, posts: store.posts, hasOlder: store.canLoadOlder,
+                                          fetchedLatestID: store.latestFetchedIDs[channel.id], visit: readVisit)
+    }
+
+    private func firstUnread(in roots: [MMPost]) -> MMPost? {
+        // A never-opened channel has a zero cursor and starts without a divider.
+        guard let readBoundary, readBoundary.timeIntervalSince1970 > 0 else { return nil }
+        return roots.first { $0.userID != store.user?.id && $0.createdAt > readBoundary }
     }
 }
 
@@ -58,6 +105,8 @@ struct Transcript<Rows: View>: View {
     let enabled: Bool
     let posts: [MMPost]
     let lastRowID: String?
+    /// Whether the last row is on screen, for read receipts.
+    var bottomVisible: Binding<Bool> = .constant(false)
     @ViewBuilder let rows: Rows
     @State private var position: String?
     @State private var fits = true
@@ -90,6 +139,7 @@ struct Transcript<Rows: View>: View {
             // Never scroll while everything fits: SwiftUI then moves the rows off screen or leaves a gap.
             // For the same reason short content stays at the top rather than bottom-aligned.
             .scrollPosition(id: $position, anchor: .bottom)
+            // shortcut: opens at the bottom, not at the unread divider like the Mac; scroll to it if long unread runs get missed.
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height <= $0.containerSize.height } action: { _, new in fits = new }
@@ -103,6 +153,7 @@ struct Transcript<Rows: View>: View {
                 // The scroll view ignores a scroll issued during its geometry update, hence the Task.
                 if let lastID, !fits, position == lastID { Task { proxy.scrollTo(lastID, anchor: .bottom) } }
             }
+            .onChange(of: fits || position == lastID, initial: true) { _, visible in bottomVisible.wrappedValue = visible }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaBar(edge: .bottom) {
                 // Sending follows the bottom, so the new message scrolls into view.
