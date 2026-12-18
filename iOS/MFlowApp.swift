@@ -17,6 +17,7 @@ struct MFlowApp: App {
                                                       set: { if !$0 { store.attachments.message = nil } })) {
                 Button("OK") { store.attachments.message = nil }
             } message: { Text(store.attachments.message ?? "") }
+            .background { QuickLookPresenter(store: store.attachments) }
             .task { await store.start() }
             // Load from the root like the Mac: a pushed view's task can be cancelled mid-load, and reloadPosts drops overlapping calls.
             .task(id: store.selectionVersion) { if store.selectedID != nil { await store.reloadPosts() } }

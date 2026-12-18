@@ -177,6 +177,9 @@ final class AttachmentStore {
     @ObservationIgnored private let windows = NSMapTable<NSWindow, AttachmentWindowState>.weakToWeakObjects()
     private let externalFiles = ExternalAttachmentFiles()
     @ObservationIgnored private var pinned: [NSPanel] = []
+    #else
+    /// The original Quick Look shows, leased until the preview closes.
+    private var quickLookLease: AttachmentOriginalLease?
     #endif
     private var staging: [String: [StagedAttachment]] = [:]
     @ObservationIgnored private var jobs: [String: Download] = [:]
@@ -831,6 +834,26 @@ final class AttachmentStore {
     }
     #else
     private var windowStates: [AttachmentWindowState] { [] }
+
+    var quickLookURL: URL? {
+        get { quickLookLease?.url }
+        set { if newValue == nil { quickLookLease?.release(); quickLookLease = nil } }
+    }
+
+    // shortcut: previews only this file; swiping through `files` needs each original downloaded first.
+    func quickLook(_ file: MMFile, among files: [MMFile] = [], in source: AttachmentWindowState? = nil) {
+        let current = generation
+        Task {
+            do {
+                let original = try await acquireOriginal(file)
+                guard current == generation else { original.release(); return }
+                quickLookLease?.release()
+                quickLookLease = original
+            } catch where !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                if current == generation { message = "Could not open \(file.name). \(error.localizedDescription)" }
+            } catch {}
+        }
+    }
     #endif
 
     func cancelDownload(_ file: MMFile) { jobs[file.id]?.task.cancel() }

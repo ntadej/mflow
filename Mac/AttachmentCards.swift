@@ -269,11 +269,14 @@ struct AttachmentCard: View {
             if let local { Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([local]) } }
         }
         .onDrag { store.dragProvider(for: file) }
+        #else
+        .contentShape(.rect(cornerRadius: 11))
+        .onTapGesture { store.quickLook(file, among: context(), in: state) }
         #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel(file.name)
-        #if os(macOS)
         .accessibilityAction(named: "Quick Look") { store.quickLook(file, among: context(), in: state) }
+        #if os(macOS)
         .help("Space to Quick Look · Double-click to open")
         #endif
         .frame(maxWidth: compact ? .infinity : 500, alignment: .leading)
