@@ -132,6 +132,7 @@ targets:
       - Mac/EmojiStore.swift
       - Mac/ReactionPills.swift
       - Mac/ComposerSuggestions.swift
+      - Mac/TypingIndicator.swift
       - Mac/DraftSync.swift
       - Mac/ChannelTimeline.swift
       - Mac/ChannelUnreadActivity.swift

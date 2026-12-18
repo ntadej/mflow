@@ -182,8 +182,12 @@ struct Transcript<Rows: View>: View {
             .scrollDismissesKeyboard(.interactively)
             .environment(\.messageTeamID, channel.teamID)
             .safeAreaBar(edge: .bottom) {
-                // Sending follows the bottom, so the new message scrolls into view.
-                Composer(store: store, channel: channel, rootID: rootID, enabled: enabled, posts: posts) { if !fits { position = lastID } }
+                VStack(spacing: 0) {
+                    // Typing is known per channel, not per thread, as on the Mac.
+                    if rootID == nil { TypingIndicator(people: store.typingPeople(in: channel.id)).padding(.trailing, 14) }
+                    // Sending follows the bottom, so the new message scrolls into view.
+                    Composer(store: store, channel: channel, rootID: rootID, enabled: enabled, posts: posts) { if !fits { position = lastID } }
+                }
             }
         }
     }
